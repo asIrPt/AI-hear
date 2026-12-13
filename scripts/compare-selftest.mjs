@@ -78,8 +78,9 @@ const crossingChain = (segments, crossings) => {
   check('known crossing found', Boolean(crossing), JSON.stringify(metric.absolute.crossings));
   if (crossing) {
     check('crossing in middle', crossing.time > 10 && crossing.time < 90, `t=${crossing.time}`);
-    check('crossing uncertainty bounded by min segment', crossing.uncertainSec <= 5 + 1e-6, `dt=${crossing.uncertainSec}`);
+    check('crossing uncertainty bounded by min segment', crossing.uncertainSec <= 10 + 1e-6, `dt=${crossing.uncertainSec}`);
     check('crossing decidable', crossing.decidable === true);
+    check('crossing confidence high', crossing.confidence === 'high', JSON.stringify(crossing));
   }
   check(
     'crossings follow the same state machine as segments',
@@ -90,17 +91,22 @@ const crossingChain = (segments, crossings) => {
 
 // 4. 整体差异明显、但交接处近乎行平：交叉必须标 decidable=false
 {
-  // 两侧各 ±150，过渡在 8 个窗内完成，交替抖动 ±1（噪声底约 45）
-  // 交接点附近两窗差 < mde，Δ 穿越 0 的斜率不足以在最短持续内定位
+  // 两侧各 ±150 带 ±15 抖动（窗级 σ≈31 → mde 63），但过零点附近去掉抖动，
+  // 只剩斜坡本身的 3.6/s；不确定度 17.8 s 远超最短持续 10 s
+  const amp = 150;
+  const rampFrom = 3;
+  const rampSteps = 18;
+  const jitter = (i) => (i % 2 ? 15 : -15);
   const delta = Array.from({ length: 24 }, (_, i) => {
-    const jitter = i % 2 ? 1 : -1;
-    if (i < 8) return 150 + jitter;
-    if (i < 16) return 150 - ((i - 8) * 300) / 7 + jitter;
-    return -150 + jitter;
+    let base;
+    if (i < rampFrom) base = amp;
+    else if (i < rampFrom + rampSteps) base = amp - ((i - rampFrom) / (rampSteps - 1)) * 2 * amp;
+    else base = -amp;
+    return Math.abs(base) >= 40 ? base + jitter(i) : base;
   });
-  const base = 350;
-  const a = buildArtifact(makeAnalysis({ file: 'a', values: delta.map((d) => base + d) }));
-  const b = buildArtifact(makeAnalysis({ file: 'b', values: delta.map(() => base) }));
+  const baseValue = 350;
+  const a = buildArtifact(makeAnalysis({ file: 'a', values: delta.map((d) => baseValue + d) }));
+  const b = buildArtifact(makeAnalysis({ file: 'b', values: delta.map(() => baseValue) }));
   const result = compareArtifacts(a, b);
   const metric = result.metrics['spectral.centroid_hz'];
   check('shallow case still classified as difference', metric.absolute.state === 'difference', metric.absolute.state);
@@ -111,8 +117,13 @@ const crossingChain = (segments, crossings) => {
   );
   check(
     'undecidable crossing reports raw uncertainty beyond min segment',
-    metric.absolute.crossings.every((item) => !item.decidable || item.uncertainSec > 5),
+    metric.absolute.crossings.every((item) => item.decidable || item.uncertainSec > 10),
     JSON.stringify(metric.absolute.crossings),
+  );
+  check('undecidable crossing not counted as handover', result.handovers['spectral.centroid_hz'].count === 0, JSON.stringify(result.handovers['spectral.centroid_hz']));
+  check(
+    'undecidable crossing counted separately',
+    result.handovers['spectral.centroid_hz'].undecidable === metric.absolute.crossings.filter((item) => !item.decidable).length,
   );
 }
 
@@ -229,16 +240,17 @@ const crossingChain = (segments, crossings) => {
   check('no-difference emits no crossings', metric.absolute.crossings.length === 0, JSON.stringify(metric.absolute.crossings));
 }
 
-// 13. 验收口径：换手次数只数绝对量中 decidable 的交叉
+// 13. 验收口径：换手次数只数绝对量中可判且高置信的交叉
 {
   const a = buildArtifact(makeAnalysis({ file: 'a', values: ramp }));
   const b = buildArtifact(makeAnalysis({ file: 'b', values: flat }));
   const result = compareArtifacts(a, b);
   const metric = result.metrics['spectral.centroid_hz'];
-  const decidable = metric.absolute.crossings.filter((item) => item.decidable).length;
-  check('handovers count from absolute decidable crossings', result.handovers['spectral.centroid_hz'].count === decidable, JSON.stringify(result.handovers['spectral.centroid_hz']));
+  const counted = metric.absolute.crossings.filter((item) => item.decidable && item.confidence === 'high').length;
+  check('handovers count from absolute decidable crossings', result.handovers['spectral.centroid_hz'].count === counted, JSON.stringify(result.handovers['spectral.centroid_hz']));
   check('acceptance criteria recorded', result.acceptance.handoverCount.includes('absolute'), JSON.stringify(result.acceptance));
   check('percentile marked informational', metric.percentile.authoritative === false);
+  check('low confidence counted separately', typeof result.handovers['spectral.centroid_hz'].lowConfidence === 'number');
 }
 
 // 14. 计划中的构念：带失效场景，但不进构念根
@@ -311,6 +323,66 @@ const crossingChain = (segments, crossings) => {
     JSON.stringify(missingCompare.metrics['loudness.rms_db']),
   );
   check('missing series surfaces artifact warnings', missingCompare.warnings.some((item) => item.includes('loudness.rms_db')), JSON.stringify(missingCompare.warnings));
+}
+
+// 16. 段级 MDE：段均值把噪声压了 √n，段自己的 mde 远小于窗级 mde
+{
+  const jitter = (i) => (i % 2 ? 5 : -5);
+  const both = Array.from({ length: 24 }, (_, i) => (i < 12 ? 150 : -150) + jitter(i));
+  const a = buildArtifact(makeAnalysis({ file: 'a', values: both.map((d) => 350 + d) }));
+  const b = buildArtifact(makeAnalysis({ file: 'b', values: both.map(() => 350) }));
+  const metric = compareArtifacts(a, b).metrics['spectral.centroid_hz'];
+  check('long segment carries many windows', metric.absolute.segments.every((item) => item.windows >= 10), JSON.stringify(metric.absolute.segments));
+  check(
+    'segment mde is smaller than window mde',
+    metric.absolute.segments.every((item) => item.mde < metric.absolute.mde * 0.6),
+    JSON.stringify({ segments: metric.absolute.segments.map((item) => item.mde), window: metric.absolute.mde }),
+  );
+  check('long segments are high confidence', metric.absolute.segments.every((item) => item.confidence === 'high'), JSON.stringify(metric.absolute.segments));
+}
+
+// 17. 亚阈值但稳定的偏移：不该硬判“无差异”，也不该编出段
+{
+  const jitter = (i) => (i % 2 ? 15 : -15);
+  const weak = Array.from({ length: 24 }, (_, i) => 45 + jitter(i));
+  const a = buildArtifact(makeAnalysis({ file: 'a', values: weak.map((d) => 350 + d) }));
+  const b = buildArtifact(makeAnalysis({ file: 'b', values: weak.map(() => 350) }));
+  const metric = compareArtifacts(a, b).metrics['spectral.centroid_hz'];
+  check('sub-threshold offset stays undetermined', metric.absolute.state === 'undetermined', metric.absolute.state);
+  check('sub-threshold offset emits no segments', metric.absolute.segments.length === 0, JSON.stringify(metric.absolute.segments));
+  check('sub-threshold offset keeps its lean', metric.absolute.lean === 'a', JSON.stringify(metric.absolute.lean));
+}
+
+// 18. 单窗尖峰不能成段（n=1 正是阈值自身的假阳性率）
+{
+  const spike = Array.from({ length: 24 }, (_, i) => (i % 2 ? 2 : -2));
+  spike[10] = 60;
+  const a = buildArtifact(makeAnalysis({ file: 'a', values: spike.map((d) => 350 + d) }));
+  const b = buildArtifact(makeAnalysis({ file: 'b', values: spike.map(() => 350) }));
+  const result = compareArtifacts(a, b);
+  const metric = result.metrics['spectral.centroid_hz'];
+  check('single-window spike is not a segment', metric.absolute.segments.length === 0, JSON.stringify(metric.absolute.segments));
+  check('single-window spike not classified as difference', metric.absolute.state !== 'difference', metric.absolute.state);
+  check('no handovers from a spike', result.handovers['spectral.centroid_hz'].count === 0, JSON.stringify(result.handovers['spectral.centroid_hz']));
+}
+
+// 19. 段级分歧：绝对量说 b 领先，百分位说 a 领先，同一段时间内方向相反
+{
+  // a 整体比 b 暗，但 a 在轨内是渐强的、b 是平的：两条表示给出相反的领先者
+  const a = buildArtifact(makeAnalysis({ file: 'a', values: Array.from({ length: 24 }, (_, i) => 100 + i * 10) }));
+  const b = buildArtifact(makeAnalysis({ file: 'b', values: Array.from({ length: 24 }, () => 350) }));
+  const result = compareArtifacts(a, b);
+  check('segment disagreement exists', result.disagreements.length > 0, JSON.stringify({ abs: result.metrics['spectral.centroid_hz'].absolute.segments, pct: result.metrics['spectral.centroid_hz'].percentile.segments }));
+  check(
+    'disagreement reports opposite leaders',
+    result.disagreements.every((item) => item.absoluteLeader !== item.percentileLeader),
+    JSON.stringify(result.disagreements),
+  );
+  check(
+    'disagreement interval covers at least the min segment duration',
+    result.disagreements.every((item) => item.interval[1] - item.interval[0] >= 10 - 1e-6),
+    JSON.stringify(result.disagreements.map((item) => item.interval)),
+  );
 }
 
 console.log(failed === 0 ? '\nall compare selftests passed' : `\n${failed} check(s) failed`);

@@ -6,25 +6,32 @@
  *   - 只允许物理量与可复算比值；0–100 的主观评分不进入这里。
  *   - 交接（crossing）只由滞回后的状态机产生，不再看相邻两点的瞬时符号。
  *   - 交叉时刻的不确定度上限与最短持续时长挂钩；超限的交叉标 decidable=false。
+ *   - 段级判定用段自己的 MDE（2σ/√n）；窗级 MDE 只用来判单窗噪声和交叉带宽。
+ *   - 状态三档：no-difference 只在「未检出」时用，中间地带一律 undetermined 并照样出低置信段。
  *   - 归因按区间统计与区间 MDE 判定，默认「未归因」；词表封闭。
- *   - 空结果必须带该跨度下的 MDE 与三态（无差异 / 检验不足 / 有差异）。
+ *   - 空结果必须带该跨度下的 MDE 与三态（未检出 / 不确定 / 有差异）。
  *   - 版本三轴：每个构念的哈希 + Merkle 根、实现版本、容差哈希；输出自带 id 与父指针。
  */
 import { createHash } from 'node:crypto';
 
-export const VERSION = '0.5.2';
+export const VERSION = '0.5.3';
 
 /** 容差表：所有数字都必须有出处；改这里必须升 rev，容差哈希随结果输出。 */
 export const TOLERANCE = Object.freeze({
-  rev: 2,
-  /** 判定「有差异」所需的效应/噪声底倍数（结论强度阈值） */
+  rev: 3,
+  /** 判定「有差异」所需的效应/噪声底倍数（结论强度阈值），段级同样用这个倍数 */
   mdeFactor: 2,
+  /** 低于 mde 的这么多倍才算「未检出」；中间地带一律 undetermined，不写「无差异」 */
+  nullEffectFactor: 0.5,
   /** 区间级电平差归因的兜底阈值（dB），仅在缺少响度序列时使用 */
   gainDbFallback: 1,
   /** 区间级动态范围差归因的兜底阈值（dB） */
   dynamicRangeDbFallback: 1.5,
-  /** 最短持续：1 个窗；同时作为交叉时间不确定度的上限 */
-  minSegmentWindows: 1,
+  /**
+   * 最短持续：2 个窗。单窗越过 2σ 正是阈值自身的假阳性率（约 2.5%/窗），
+   * 不能成立为「段」；同时作为交叉时间不确定度的上限。
+   */
+  minSegmentWindows: 2,
 });
 
 /** 构念清单：只有物理单位或可复算比值；哈希只覆盖语义字段，文档字段不参与。 */
@@ -307,28 +314,40 @@ function percentileSeries(values) {
 }
 
 /**
- * 滞回状态机：进入阈值 = 2σ（噪声底），退出阈值取一半；小于最短持续的段被丢弃。
- * state 不达标（no-difference / insufficient / not-applicable）时不出 segments，
- * 只回 lean（倾向哪一边），避免噪声在同一字段里冒充交接。
+ * 段级显著性与置信度。
+ * 段均值把窗内噪声压了 √n，所以段的 MDE 必须是 2σ/√n；
+ * 拿单窗噪声底去判段级效应，量纲不匹配，混音一复杂就只剩响度敢说话。
+ * σ 由窗级一阶差分估计（假设窗间近独立；长段内若缓慢漂移，实际 se 更大，high 会更难拿到）。
+ */
+function segmentStats(values, sigma) {
+  const n = values.length;
+  if (!n) return { mean: 0, mde: 0, ratio: 0, confidence: 'low' };
+  let sum = 0;
+  for (const value of values) sum += value;
+  const mean = sum / n;
+  const mde = (2 * sigma) / Math.sqrt(n);
+  const ratio = mde > 0 ? Math.abs(mean) / mde : mean === 0 ? 0 : Infinity;
+  return { mean, mde, ratio, confidence: ratio >= TOLERANCE.mdeFactor ? 'high' : 'low' };
+}
+
+/**
+ * 滞回状态机：进入阈值 = 2σ（窗级噪声底），退出阈值取一半；少于最短持续的段丢弃。
+ *
+ * state 不再单独决定“要不要出段”，而是由段本身导出：
+ *   - 任一段 confidence=high  → difference
+ *   - 有段但不是 high         → undetermined（低置信结构照样输出）
+ *   - 没有段且 effect < 0.5·mde → no-difference（真的未检出）
+ *   - 没有段但 effect 不算小   → undetermined
+ * 因此 state=no-difference 必然 0 段，不需要再事后裁剪。
  */
 function segmentsFromDelta(times, delta, step) {
   const mde = 2 * noiseFloor(delta);
   const enter = mde;
   const exit = mde / 2;
-  const minDuration = TOLERANCE.minSegmentWindows * step;
+  const minWindows = TOLERANCE.minSegmentWindows;
   const effect = median(delta.map((value) => Math.abs(value)));
   const center = median(delta);
   const lean = center > 0 ? 'a' : center < 0 ? 'b' : null;
-
-  let state;
-  if (!delta.length) state = 'not-applicable';
-  else if (effect === 0) state = 'no-difference';
-  else if (mde === 0) state = 'difference';
-  else if (effect < mde) state = 'no-difference';
-  else if (effect < mde * TOLERANCE.mdeFactor) state = 'insufficient';
-  else state = 'difference';
-
-  if (state !== 'difference') return { segments: [], mde, effect, state, lean };
 
   const raw = [];
   let current = null;
@@ -345,25 +364,45 @@ function segmentsFromDelta(times, delta, step) {
     }
     if (!current || current.leader !== leader) {
       if (current) raw.push(current);
-      current = { start: times[i], end: times[i] + step, leader };
+      current = { start: times[i], end: times[i] + step, leader, values: [value] };
     } else {
       current.end = times[i] + step;
+      current.values.push(value);
     }
   }
   if (current) raw.push(current);
 
   const segments = raw
-    .filter((segment) => segment.end - segment.start >= minDuration - 1e-6)
-    .map((segment) => ({ ...segment }));
+    .filter((segment) => segment.values.length >= minWindows)
+    .map((segment) => {
+      const stats = segmentStats(segment.values, mde / 2);
+      return {
+        start: segment.start,
+        end: segment.end,
+        leader: segment.leader,
+        windows: segment.values.length,
+        mean: round(stats.mean, 2),
+        mde: round(stats.mde, 3),
+        confidence: stats.confidence,
+      };
+    });
+
+  let state;
+  if (!delta.length) state = 'not-applicable';
+  else if (segments.some((segment) => segment.confidence === 'high')) state = 'difference';
+  else if (segments.length) state = 'undetermined';
+  else if (mde === 0 || effect < mde * TOLERANCE.nullEffectFactor) state = 'no-difference';
+  else state = 'undetermined';
 
   return { segments, mde, effect, state, lean };
 }
 
 /**
  * 交叉只由状态机产生：相邻两段 leader 不同才算一次换手，因此 from/to 必然交替。
- * 时间用 Δ 穿越 0 的插值；Δt = 带宽 / 斜率，超过最短持续时长则标 decidable=false。
+ * 时间用 Δ 穿越 0 的插值；Δt = 窗级带宽 / 斜率，超过最短持续时长则标 decidable=false。
+ * 相邻段任一是低置信（或整体不是 difference）时，交接时间仍给出，但标 confidence=low。
  */
-function crossingsFromSegments(times, delta, segments, step, mde) {
+function crossingsFromSegments(times, delta, segments, step, mde, state) {
   const minDuration = TOLERANCE.minSegmentWindows * step;
   const crossings = [];
   for (let i = 1; i < segments.length; i += 1) {
@@ -373,9 +412,11 @@ function crossingsFromSegments(times, delta, segments, step, mde) {
 
     let time = (previous.end + next.start) / 2;
     let slope = 0;
+    // 交接点取「下一段开始前最后一次变号」：变号可能落在前一段内部
+    // （前一段的尾巴可以靠在死区里），只搜两段之间的空隙会漏掉真实的过零点。
     for (let k = 1; k < delta.length; k += 1) {
       const t = times[k];
-      if (t < previous.end || t > next.start) continue;
+      if (t <= previous.start || t > next.start) continue;
       const before = delta[k - 1];
       const after = delta[k];
       if (before === 0 || after === 0 || Math.sign(before) === Math.sign(after)) continue;
@@ -384,14 +425,16 @@ function crossingsFromSegments(times, delta, segments, step, mde) {
       slope = Math.abs(after - before) / step;
     }
 
-    const uncertainty = slope > 0 ? mde / slope : minDuration;
+    const uncertainty = slope > 0 ? mde / slope : Math.max(minDuration, next.start - previous.end + step);
     const decidable = uncertainty <= minDuration + 1e-6;
+    const high = state === 'difference' && decidable && previous.confidence === 'high' && next.confidence === 'high';
     crossings.push({
       time: round(time, 2),
       from: previous.leader,
       to: next.leader,
       uncertainSec: round(uncertainty, 2),
       decidable,
+      confidence: high ? 'high' : 'low',
     });
   }
   return crossings;
@@ -487,8 +530,8 @@ export function compareArtifacts(a, b) {
       ? { segments: [], mde: 2 * noiseFloor(deltaPct), effect: 0, state: 'no-difference', lean: null }
       : segmentsFromDelta(times, deltaPct, step);
 
-    const absCrossings = sameInput ? [] : crossingsFromSegments(times, deltaAbs, abs.segments, step, abs.mde);
-    const pctCrossings = sameInput ? [] : crossingsFromSegments(times, deltaPct, pct.segments, step, pct.mde);
+    const absCrossings = sameInput ? [] : crossingsFromSegments(times, deltaAbs, abs.segments, step, abs.mde, abs.state);
+    const pctCrossings = sameInput ? [] : crossingsFromSegments(times, deltaPct, pct.segments, step, pct.mde, pct.state);
 
     metrics[construct.id] = {
       unit: construct.unit,
@@ -516,39 +559,23 @@ export function compareArtifacts(a, b) {
 
     if (sameInput) continue;
 
-    // 逐点分歧：两条表示都进入 difference 状态、都超过各自 MDE，且方向相反；再合并成区间。
-    // 任一条表示整体判为 no-difference/insufficient 时，它的单点越界属于噪声，不构成“分歧”。
-    if (abs.state !== 'difference' || pct.state !== 'difference') continue;
-    let open = null;
-    for (let i = 0; i < times.length; i += 1) {
-      const absBeyond = Math.abs(deltaAbs[i]) > abs.mde;
-      const pctBeyond = Math.abs(deltaPct[i]) > pct.mde;
-      const conflict =
-        absBeyond && pctBeyond && Math.sign(deltaAbs[i]) !== Math.sign(deltaPct[i]) && deltaAbs[i] !== 0 && deltaPct[i] !== 0;
-      if (conflict && !open) open = { start: times[i], end: times[i] + step };
-      else if (conflict) open.end = times[i] + step;
-      if (!conflict && open) {
-        const reason = attributionFor(a, b, open.start, open.end);
+    // 段级分歧：两条表示在时间上重叠、leader 相反、且两段都是 high，
+    // 才算“同一个时间段给出相反的领先者”。逐点比对会把单窗越界当分歧，是噪声来源。
+    const minOverlap = TOLERANCE.minSegmentWindows * step;
+    for (const absSegment of abs.segments.filter((item) => item.confidence === 'high')) {
+      for (const pctSegment of pct.segments.filter((item) => item.confidence === 'high')) {
+        if (absSegment.leader === pctSegment.leader) continue;
+        const start = Math.max(absSegment.start, pctSegment.start);
+        const end = Math.min(absSegment.end, pctSegment.end);
+        if (end - start < minOverlap - 1e-6) continue;
         disagreements.push({
           metric: construct.id,
-          interval: [open.start, open.end],
-          absoluteLeader: deltaAbs[times.indexOf(open.start)] > 0 ? 'a' : 'b',
-          percentileLeader: deltaPct[times.indexOf(open.start)] > 0 ? 'a' : 'b',
-          reason,
+          interval: [start, end],
+          absoluteLeader: absSegment.leader,
+          percentileLeader: pctSegment.leader,
+          reason: attributionFor(a, b, start, end),
         });
-        open = null;
       }
-    }
-    if (open) {
-      const reason = attributionFor(a, b, open.start, open.end);
-      const index = times.indexOf(open.start);
-      disagreements.push({
-        metric: construct.id,
-        interval: [open.start, open.end],
-        absoluteLeader: deltaAbs[index] > 0 ? 'a' : 'b',
-        percentileLeader: deltaPct[index] > 0 ? 'a' : 'b',
-        reason,
-      });
     }
   }
 
@@ -559,15 +586,17 @@ export function compareArtifacts(a, b) {
     return sum + absCount + pctCount;
   }, 0);
 
-  // 验收口径：换手次数只数绝对量表示中 decidable 的交叉，百分位只作参考
+  // 验收口径：换手次数只数绝对量表示中「可判且高置信」的交叉，百分位只作参考。
+  // undecidable 与 lowConfidence 分开记：前者是斜率不够，后者是证据不够，都不抹掉时间。
   const handovers = Object.fromEntries(
     Object.entries(metrics).map(([id, item]) => {
       const crossings = item.absolute ? item.absolute.crossings : [];
       return [
         id,
         {
-          count: crossings.filter((item) => item.decidable).length,
+          count: crossings.filter((item) => item.decidable && item.confidence === 'high').length,
           undecidable: crossings.filter((item) => !item.decidable).length,
+          lowConfidence: crossings.filter((item) => item.decidable && item.confidence === 'low').length,
           times: crossings.map((item) => item.time),
         },
       ];
@@ -583,11 +612,12 @@ export function compareArtifacts(a, b) {
     },
     parents: { a: { hash: a.hash, file: a.file, artifact: a.version }, b: { hash: b.hash, file: b.file, artifact: b.version } },
     acceptance: {
-      handoverCount: 'absolute representation, decidable crossings only',
+      handoverCount: 'absolute representation; decidable and high-confidence crossings only',
       selfCompare: 'must be 0 handovers',
       percentileRole: 'informational, not counted',
-      stateGating: 'segments/crossings emitted only when state=difference',
-      disagreementGating: 'only when both representations are state=difference',
+      stateGating: 'no-difference emits nothing; undetermined still emits low-confidence segments',
+      segmentResolution: 'segment MDE = 2σ/√n (σ from window-level first differences)',
+      disagreementGating: 'both representations need overlapping high-confidence segments with opposite leaders',
     },
     warnings: [...(a.warnings || []).map((item) => `a: ${item}`), ...(b.warnings || []).map((item) => `b: ${item}`)],
     coverage,
@@ -615,13 +645,13 @@ export function compareArtifacts(a, b) {
   return payload;
 }
 
-/** 两条表示的状态合并：任一 insufficient 且另一没有 difference 时，整体算 insufficient */
+/** 两条表示的状态合并：任一 undetermined 且另一没有 difference 时，整体算 undetermined */
 function combineState(first, second) {
   if (first === 'not-applicable') return second;
   if (second === 'not-applicable') return first;
   if (first === 'difference' || second === 'difference') {
-    return first === 'insufficient' || second === 'insufficient' ? 'insufficient' : 'difference';
+    return first === 'undetermined' || second === 'undetermined' ? 'undetermined' : 'difference';
   }
-  if (first === 'insufficient' || second === 'insufficient') return 'insufficient';
+  if (first === 'undetermined' || second === 'undetermined') return 'undetermined';
   return 'no-difference';
 }

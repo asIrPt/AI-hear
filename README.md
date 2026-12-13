@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.5.2**
+> 当前版本：**0.5.3**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -34,7 +34,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.5.2）
+├─ VERSION                  # 仓库版本（0.5.3）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -202,16 +202,18 @@ node setup.mjs
 `compare_tracks` 比较两首曲子的测量量，只回答“谁在哪个时段占优、何时交接”，不产出情感标签，也不吃 `analyze` 的情感/乐器/歌词字段。实现见 `integrations/server/compare-core.mjs`。
 
 - **输入是测量产物**：`buildArtifact` 只挑物理量与比值（`spectral.centroid_hz` Hz、`spectral.high_ratio` 0–1、`loudness.rms_db` dBFS），产物按内容哈希寻址，不含主观评分。两种入口形状都吃：compact 的 `points` 是 `[t, centroid, high]` 数组，full 的是 `{t, end, centroid, high, rmsDb}` 对象；全量结果没有 `windows` 时按同一窗口定义从 `frames` 重建响度序列，所以 CLI / `analyzeBuffer` 直接调用不会得到空比较，重建来源记在 `sources`，真缺数据时写进 `warnings` 而不是静默跳过。
-- **两条表示**：绝对值回答“谁更亮/更响”，轨内百分位回答“形状是否不同”；逐点比对两种表示，超过各自 MDE 且方向相反的区段算分歧。
+- **两条表示**：绝对值回答“谁更亮/更响”，轨内百分位回答“形状是否不同”；两条表示各自出段，再按时间段互检。
 - **状态机与滞回**：阈值由差值序列的一阶差分推稳健 σ（IQR 估计，去掉趋势），进入阈值 2σ、退出阈值 1σ；`crossings` 只由相邻主导段的 leader 变化产生，因此 `from/to` 必然交替，不会出现连续两次同向“交接”。
-- **state 约束派生结构**：只有该表示判为 `difference` 才输出 `segments` / `crossings`；`no-difference`、`insufficient`、`not-applicable` 一律给空数组，只保留 `lean`（倾向哪一边）。分歧同样要求两条表示都进入 `difference`，避免单点噪声借 `disagreements` 复活。
-- **不可判出口**：交叉时刻不确定度 = 带宽/斜率，上限为最短持续时长；超过上限的交叉标 `decidable=false`，`uncertainSec` 保留真实值（会大于上限），不再假装修剪到边界内。
+- **两档分辨率**：窗级 σ 只回答“单个窗是不是噪声”，段级判定用段自己的 `mde = 2σ/√n`——段均值压了 √n 的噪声，拿单窗噪声底判段级效应会让混音一复杂就只剩响度敢说话。每段带 `windows / mean / mde / confidence`，`|mean| ≥ 2·mde` 才是 `high`。
+- **最短持续 2 个窗**：单窗越过 2σ 正是阈值自身的假阳性率（约 2.5%/窗），不能成立为段；同时作为交叉时间不确定度的上限。
+- **三档状态**：`difference`（有 high 段）/ `undetermined`（有段但不是 high，或 effect 落在 0.5–1 倍窗级 MDE 之间）/ `no-difference`（effect < 0.5×窗级 MDE，真的未检出）/ `not-applicable`。`no-difference` 才什么都不输出；`undetermined` 照样输出低置信段，只保留 `lean` 兜底。所以“测不出”不会被写成“无差异”。
+- **不可判出口**：交叉时刻不确定度 = 窗级带宽/斜率，上限为最短持续（10 s）；超过上限的交叉标 `decidable=false`，`uncertainSec` 保留真实值（会大于上限），不再假装修剪到边界内。交接点取“下一段开始前最后一次变号”，变号可能落在前一段内部，只搜两段空隙会漏。
 - **归因**：按区间统计电平/动态范围，阈值优先用该区间的 MDE，缺序列时才回落到容差表的 1 dB / 1.5 dB；词表封闭为「电平或 EQ 偏移 / 动态处理 / 编码或采样差异 / 未归因」，默认未归因。
 - **版本三轴**：每个构念单独哈希再取 Merkle 根（`construct`），哈希只覆盖语义字段（`id/unit/series/formula`），`knownFailure` 等文档字段不参与；实现版本（`impl`）、容差 rev + 哈希另记；输出自带内容寻址 `id` 与输入父指针 `parents`。
-- **验收口径**：`acceptance` 写明规则，`handovers` 逐构念给 `count / undecidable / times`——换手次数只数绝对量表示中 `decidable` 的交叉，百分位只作参考（`authoritative: false`），自比较必须 0 换手。
-- **三态与空结果**：每个构念给 `effect / mde / state`（`no-difference` / `insufficient` / `difference` / `not-applicable`）；没有超过噪声底的差异时 `empty: true`，并保留各构念的 MDE，避免把“测不出”读成“没有差异”。
+- **验收口径**：`acceptance` 写明规则；`handovers` 逐构念给 `count / undecidable / lowConfidence / times`——`count` 只数绝对量表示中“可判且两侧段都是 high”的交叉，`undecidable` 是斜率不够，`lowConfidence` 是证据不够（时间照给，只是不计入换手总数）；百分位只作参考（`authoritative: false`），自比较必须 0 换手。
+- **段级分歧**：两条表示在同一时间段重叠、leader 相反、且两段都是 high，才算分歧；逐点比对会把单窗越界当分歧，是噪声来源。
 - **计划中的构念**：`PLANNED_CONSTRUCTS` 只登记定义与失效场景、不进构念根。`timbre.attack_rise_ms` 在全混音上测的是鼓的瞬态而不是演奏法（失效方向固定：有打击乐就显得更“硬”），须走 HPSS 谐波分量或按轨测；`space.reverb_decay_slope` 先被有损编码砍掉混响尾巴，128 kbps 以下基本测的是编码器，需限定无损或把码率写成协变量。
-- **自检**：`node scripts/compare-selftest.mjs` 用合成曲线验证自比较 0 事件、交叉与分段一致、近行平交叉标不可判、`state` 门控、full/compact 入口一致、区间 MDE 归因、版本哈希、产物不含情感字段。
+- **自检**：`node scripts/compare-selftest.mjs` 用合成曲线验证自比较 0 事件、交叉与分段一致、近行平交叉标不可判、段级 MDE、亚阈值偏移判 `undetermined` 而不是“无差异”、单窗尖峰不成段、段级分歧、full/compact 入口一致、区间 MDE 归因、版本哈希、产物不含情感字段。
 
 `analyze_music` 支持 `file_path`、可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`（`auto` / `mix` / `original`）、`image`（默认 false）。`detail` 默认 `minimal`：只回文件时长、调性、BPM、音色标签、主乐器、人声概要、情感四维与标签（约 1 KB，几百 token）；`compact` 才带逐窗时间线、乐器时间线与频谱曲线，`full` 返回完整字段。传 `image: true` 会额外返回一张 1000×500 的频谱图（JPEG，约 200 KB），比逐窗 JSON 便宜得多；没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标；清唱会自动改用原音频并跳过乐器结论。
 
@@ -373,7 +375,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.5.2","ffmpeg":true}
+{"ok":true,"version":"0.5.3","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -414,7 +416,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.5.2","ffmpeg":true}
+{"ok":true,"version":"0.5.3","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -732,17 +734,17 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.5.2**，见根目录 `VERSION`。
+当前仓库版本 **0.5.3**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.5.2
-- `integrations/server/package.json`：0.5.2
-- `integrations/asr`：0.5.2
-- Koishi / Discord / Telegram / WeChat 适配器：0.5.2
-- Mirai 插件描述：0.5.2
-- `integrations/deepseek-harness`：0.5.2
-- `integrations/workbuddy`：0.5.2
-- `trae-plugin`：0.5.2
-- `manifest.json` / `AGENTS.md`：0.5.2
+- `package.json`（分析内核）：0.5.3
+- `integrations/server/package.json`：0.5.3
+- `integrations/asr`：0.5.3
+- Koishi / Discord / Telegram / WeChat 适配器：0.5.3
+- Mirai 插件描述：0.5.3
+- `integrations/deepseek-harness`：0.5.3
+- `integrations/workbuddy`：0.5.3
+- `trae-plugin`：0.5.3
+- `manifest.json` / `AGENTS.md`：0.5.3
 
 ## 已知限制
 
