@@ -12,7 +12,7 @@
  */
 import { createHash } from 'node:crypto';
 
-export const VERSION = '0.5.1';
+export const VERSION = '0.5.2';
 
 /** 容差表：所有数字都必须有出处；改这里必须升 rev，容差哈希随结果输出。 */
 export const TOLERANCE = Object.freeze({
@@ -27,27 +27,66 @@ export const TOLERANCE = Object.freeze({
   minSegmentWindows: 1,
 });
 
-/** 构念清单：只有物理单位或可复算比值；每个构念单独哈希，再取 Merkle 根。 */
+/** 构念清单：只有物理单位或可复算比值；哈希只覆盖语义字段，文档字段不参与。 */
 export const CONSTRUCTS = Object.freeze([
   {
     id: 'spectral.centroid_hz',
     unit: 'Hz',
     series: 'centroid_hz',
-    formula: 'spectralCurve.points[i][1]',
+    formula: 'spectralCurve.points[i].centroid（compact 投影为 [t, centroid, high] 的下标 1）',
+    knownFailure: [
+      '混音里同时有镲片/齿音时，质心主要反映高频激励，不等于“音色变亮”',
+      '强压缩会把峰值质心拉平，区间比较会低估差异',
+    ],
   },
   {
     id: 'spectral.high_ratio',
     unit: 'ratio 0-1',
     series: 'high_ratio',
-    formula: 'spectralCurve.points[i][2]',
+    formula: 'spectralCurve.points[i].high（compact 投影下标 2）',
+    knownFailure: [
+      '有损编码（尤其 128 kbps 以下）会系统性抬高/削掉高频占比，读成“更亮”',
+      '低采样率重采样会在高频端留下镜像能量',
+    ],
   },
   {
     id: 'loudness.rms_db',
     unit: 'dBFS',
     series: 'rms_db',
     formula: 'mean(windows[i].db)',
+    knownFailure: [
+      '母带限幅会把区间响度差压到噪声底以下，此时应判检验不足而不是“一样响”',
+      '不同容器/解码链的增益元数据（ReplayGain）会造成整轨偏移',
+    ],
   },
 ]);
+
+/**
+ * 计划中但尚未实现的构念：不进构念根，只记录定义与失效场景，
+ * 避免实现前先被下游当成已存在。
+ */
+export const PLANNED_CONSTRUCTS = Object.freeze([
+  {
+    id: 'timbre.attack_rise_ms',
+    unit: 'ms',
+    status: 'planned',
+    knownFailure: [
+      '全混音上测的是鼓的瞬态而不是演奏法；必须走 HPSS 谐波分量或按轨测量',
+      '失效方向固定：任何有打击乐的混音都会显得“起音更硬”',
+    ],
+  },
+  {
+    id: 'space.reverb_decay_slope',
+    unit: 'dB/s',
+    status: 'planned',
+    knownFailure: [
+      '有损编码会先砍混响尾巴；128 kbps 以下主要测到编码器，不是房间',
+      '需要把码率/容器作为已知协变量，或限定无损输入',
+    ],
+  },
+]);
+
+const CONSTRUCT_HASH_FIELDS = ['id', 'unit', 'series', 'formula'];
 
 function canonical(value) {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
@@ -63,8 +102,11 @@ function sha256(value) {
 }
 
 const TOLERANCE_HASH = sha256(canonical(TOLERANCE)).slice(0, 12);
+function semanticOf(item) {
+  return Object.fromEntries(CONSTRUCT_HASH_FIELDS.map((key) => [key, item[key]]));
+}
 const CONSTRUCT_HASHES = Object.fromEntries(
-  CONSTRUCTS.map((item) => [item.id, sha256(canonical(item)).slice(0, 12)]),
+  CONSTRUCTS.map((item) => [item.id, sha256(canonical(semanticOf(item))).slice(0, 12)]),
 );
 export const CONSTRUCT_VER = sha256(
   canonical(CONSTRUCTS.map((item) => `${item.id}:${CONSTRUCT_HASHES[item.id]}`)),
@@ -110,23 +152,95 @@ function noiseFloor(values) {
 }
 
 /**
- * 从分析结果（compact）抽出测量产物。
- * 刻意只挑测量层字段：不含 emotion / instruments / lyrics / vocal，避免构念问题回流。
+ * 全量分析没有 compact 的 windows 投影，但保留了逐帧 rms。
+ * 按与 windows[i].db 相同的定义重建：窗长取 analyze-core 的 COMPACT_WINDOW_SEC 默认值，
+ * 窗内先平均幅度再取 20log10（不是逐帧能量平均），保证同一份音频走 full 或 compact
+ * 入口得到同一条响度序列。
+ */
+const RMS_WINDOW_SEC = 10;
+
+function rmsSeriesFromFrames(frames, duration) {
+  const output = [];
+  const step = RMS_WINDOW_SEC;
+  if (!Array.isArray(frames) || !frames.length) return output;
+  const last = frames[frames.length - 1];
+  const total = duration > 0 ? duration : last && last.time ? last.time + step : 0;
+  if (!(total > 0)) return output;
+  let index = 0;
+  for (let start = 0; start < total - 1e-6; start += step) {
+    const end = Math.min(total, start + step);
+    let sum = 0;
+    let count = 0;
+    while (index < frames.length && frames[index].time < end) {
+      const frame = frames[index];
+      if (frame.time >= start && Number.isFinite(frame.rms) && frame.rms > 1e-6) {
+        sum += frame.rms;
+        count += 1;
+      }
+      index += 1;
+    }
+    if (!count) continue;
+    output.push([Number((start + (end - start) / 2).toFixed(3)), Math.round(20 * Math.log10(sum / count) * 10) / 10]);
+  }
+  return output;
+}
+
+/** 曲线点兼容两种形状：compact 投影是 [t, centroid, high]，full 结果是 {t, centroid, high} */
+function normalizeCurve(points) {
+  const centroid = [];
+  const high = [];
+  let skipped = 0;
+  for (const point of Array.isArray(points) ? points : []) {
+    const t = Array.isArray(point) ? point[0] : point && point.t;
+    const c = Array.isArray(point) ? point[1] : point && point.centroid;
+    const h = Array.isArray(point) ? point[2] : point && point.high;
+    if (!Number.isFinite(t) || !Number.isFinite(c) || !Number.isFinite(h)) {
+      skipped += 1;
+      continue;
+    }
+    centroid.push([t, c]);
+    high.push([t, h]);
+  }
+  return { centroid, high, skipped };
+}
+
+/**
+ * 从分析结果抽出测量产物。
+ * 兼容 compact 与 full 两种 spectralCurve 形状；抽不出可用序列时记录 warnings，
+ * 不再静默产出空比较。
  */
 export function buildArtifact(analysis) {
   const curve = analysis.spectralCurve || null;
   const windows = Array.isArray(analysis.windows) ? analysis.windows : [];
   const step = curve && curve.windowSec ? curve.windowSec : 5;
+  const warnings = [];
 
   const series = {};
-  if (curve && Array.isArray(curve.points)) {
-    series.centroid_hz = curve.points.map((point) => [point[0], point[1]]);
-    series.high_ratio = curve.points.map((point) => [point[0], point[2]]);
+  const sources = {};
+  if (curve && Array.isArray(curve.points) && curve.points.length) {
+    const normalized = normalizeCurve(curve.points);
+    if (normalized.centroid.length >= 2) {
+      series.centroid_hz = normalized.centroid;
+      series.high_ratio = normalized.high;
+      sources.spectral = 'spectralCurve.points';
+    } else {
+      warnings.push(`spectralCurve.points 无法解析（${curve.points.length} 个点，跳过 ${normalized.skipped}）`);
+    }
   }
   if (windows.length) {
     series.rms_db = windows.map((item) => [(item.t + item.end) / 2, item.db]);
+    sources.rms_db = 'windows';
+  } else {
+    const derived = rmsSeriesFromFrames(analysis.frames, analysis.duration ?? analysis.durationSec ?? 0);
+    if (derived.length >= 2) {
+      series.rms_db = derived;
+      sources.rms_db = 'frames';
+    } else {
+      warnings.push('缺少 windows/frames，loudness.rms_db 不可比较');
+    }
   }
 
+  const durationSec = analysis.durationSec ?? analysis.duration ?? null;
   const artifact = {
     version: {
       construct: CONSTRUCT_VER,
@@ -135,14 +249,16 @@ export function buildArtifact(analysis) {
       impl: VERSION,
     },
     file: analysis.file,
-    durationSec: analysis.durationSec,
+    durationSec,
     sampleRate: analysis.sampleRate || null,
     stepSec: step,
     series,
+    sources,
     scalars: {
       rmsDb: analysis.loudness ? analysis.loudness.rmsDb : null,
       dynamicRangeDb: analysis.loudness ? analysis.loudness.dynamicRangeDb : null,
     },
+    warnings,
   };
   artifact.hash = sha256(canonical({ ...artifact, hash: undefined }));
   return artifact;
@@ -192,13 +308,28 @@ function percentileSeries(values) {
 
 /**
  * 滞回状态机：进入阈值 = 2σ（噪声底），退出阈值取一半；小于最短持续的段被丢弃。
- * 返回的 segments 是唯一的状态来源，crossings 只能从这里产生。
+ * state 不达标（no-difference / insufficient / not-applicable）时不出 segments，
+ * 只回 lean（倾向哪一边），避免噪声在同一字段里冒充交接。
  */
 function segmentsFromDelta(times, delta, step) {
   const mde = 2 * noiseFloor(delta);
   const enter = mde;
   const exit = mde / 2;
   const minDuration = TOLERANCE.minSegmentWindows * step;
+  const effect = median(delta.map((value) => Math.abs(value)));
+  const center = median(delta);
+  const lean = center > 0 ? 'a' : center < 0 ? 'b' : null;
+
+  let state;
+  if (!delta.length) state = 'not-applicable';
+  else if (effect === 0) state = 'no-difference';
+  else if (mde === 0) state = 'difference';
+  else if (effect < mde) state = 'no-difference';
+  else if (effect < mde * TOLERANCE.mdeFactor) state = 'insufficient';
+  else state = 'difference';
+
+  if (state !== 'difference') return { segments: [], mde, effect, state, lean };
+
   const raw = [];
   let current = null;
 
@@ -225,16 +356,7 @@ function segmentsFromDelta(times, delta, step) {
     .filter((segment) => segment.end - segment.start >= minDuration - 1e-6)
     .map((segment) => ({ ...segment }));
 
-  const effect = median(delta.map((value) => Math.abs(value)));
-  let state;
-  if (!delta.length) state = 'not-applicable';
-  else if (effect === 0) state = 'no-difference';
-  else if (mde === 0) state = 'difference';
-  else if (effect < mde) state = 'no-difference';
-  else if (effect < mde * TOLERANCE.mdeFactor) state = 'insufficient';
-  else state = 'difference';
-
-  return { segments, mde, effect, state };
+  return { segments, mde, effect, state, lean };
 }
 
 /**
@@ -268,7 +390,7 @@ function crossingsFromSegments(times, delta, segments, step, mde) {
       time: round(time, 2),
       from: previous.leader,
       to: next.leader,
-      uncertainSec: round(Math.min(uncertainty, minDuration), 2),
+      uncertainSec: round(uncertainty, 2),
       decidable,
     });
   }
@@ -342,8 +464,10 @@ export function compareArtifacts(a, b) {
     if (!pointsA || !pointsB) {
       metrics[construct.id] = {
         unit: construct.unit,
-        representation: { absolute: null, percentile: null },
+        absolute: null,
+        percentile: null,
         state: 'not-applicable',
+        reason: 'artifact 缺少该序列',
       };
       continue;
     }
@@ -357,36 +481,44 @@ export function compareArtifacts(a, b) {
     const deltaPct = pctA.map((value, i) => (value - pctB[i]) * 100);
 
     const abs = sameInput
-      ? { segments: [], mde: 2 * noiseFloor(deltaAbs), effect: 0, state: 'no-difference' }
+      ? { segments: [], mde: 2 * noiseFloor(deltaAbs), effect: 0, state: 'no-difference', lean: null }
       : segmentsFromDelta(times, deltaAbs, step);
     const pct = sameInput
-      ? { segments: [], mde: 2 * noiseFloor(deltaPct), effect: 0, state: 'no-difference' }
+      ? { segments: [], mde: 2 * noiseFloor(deltaPct), effect: 0, state: 'no-difference', lean: null }
       : segmentsFromDelta(times, deltaPct, step);
+
+    const absCrossings = sameInput ? [] : crossingsFromSegments(times, deltaAbs, abs.segments, step, abs.mde);
+    const pctCrossings = sameInput ? [] : crossingsFromSegments(times, deltaPct, pct.segments, step, pct.mde);
 
     metrics[construct.id] = {
       unit: construct.unit,
       absolute: {
+        authoritative: true,
         medianDelta: round(median(deltaAbs), 2),
         mde: round(abs.mde, 3),
         effect: round(abs.effect, 3),
         state: abs.state,
+        lean: abs.lean,
         segments: abs.segments,
-        crossings: sameInput ? [] : crossingsFromSegments(times, deltaAbs, abs.segments, step, abs.mde),
+        crossings: absCrossings,
       },
       percentile: {
-        unit: 'percentile points',
+        authoritative: false,
         medianDelta: round(median(deltaPct), 2),
         mde: round(pct.mde, 3),
         effect: round(pct.effect, 3),
         state: pct.state,
+        lean: pct.lean,
         segments: pct.segments,
-        crossings: sameInput ? [] : crossingsFromSegments(times, deltaPct, pct.segments, step, pct.mde),
+        crossings: pctCrossings,
       },
     };
 
     if (sameInput) continue;
 
-    // 逐点分歧：两条表示都超过各自 MDE，但方向相反；再合并成区间
+    // 逐点分歧：两条表示都进入 difference 状态、都超过各自 MDE，且方向相反；再合并成区间。
+    // 任一条表示整体判为 no-difference/insufficient 时，它的单点越界属于噪声，不构成“分歧”。
+    if (abs.state !== 'difference' || pct.state !== 'difference') continue;
     let open = null;
     for (let i = 0; i < times.length; i += 1) {
       const absBeyond = Math.abs(deltaAbs[i]) > abs.mde;
@@ -427,6 +559,21 @@ export function compareArtifacts(a, b) {
     return sum + absCount + pctCount;
   }, 0);
 
+  // 验收口径：换手次数只数绝对量表示中 decidable 的交叉，百分位只作参考
+  const handovers = Object.fromEntries(
+    Object.entries(metrics).map(([id, item]) => {
+      const crossings = item.absolute ? item.absolute.crossings : [];
+      return [
+        id,
+        {
+          count: crossings.filter((item) => item.decidable).length,
+          undecidable: crossings.filter((item) => !item.decidable).length,
+          times: crossings.map((item) => item.time),
+        },
+      ];
+    }),
+  );
+
   const payload = {
     versions: {
       construct: CONSTRUCT_VER,
@@ -435,10 +582,19 @@ export function compareArtifacts(a, b) {
       tolerance: { rev: TOLERANCE.rev, hash: TOLERANCE_VER },
     },
     parents: { a: { hash: a.hash, file: a.file, artifact: a.version }, b: { hash: b.hash, file: b.file, artifact: b.version } },
+    acceptance: {
+      handoverCount: 'absolute representation, decidable crossings only',
+      selfCompare: 'must be 0 handovers',
+      percentileRole: 'informational, not counted',
+      stateGating: 'segments/crossings emitted only when state=difference',
+      disagreementGating: 'only when both representations are state=difference',
+    },
+    warnings: [...(a.warnings || []).map((item) => `a: ${item}`), ...(b.warnings || []).map((item) => `b: ${item}`)],
     coverage,
     stepSec: step,
     sameInput,
     empty: edges === 0,
+    handovers,
     mde: Object.fromEntries(
       Object.entries(metrics).map(([id, item]) => [
         id,

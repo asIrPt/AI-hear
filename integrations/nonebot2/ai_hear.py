@@ -18,7 +18,7 @@ from nonebot.matcher import Matcher
 from nonebot.params import CommandArg
 from nonebot.plugin import PluginMetadata
 
-__version__ = "0.5.1"
+__version__ = "0.5.2"
 
 __plugin_meta__ = PluginMetadata(
     name="音乐分析",
