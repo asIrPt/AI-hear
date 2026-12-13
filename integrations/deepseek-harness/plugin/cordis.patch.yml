@@ -1,0 +1,5 @@
+# ai-hear 插件壳：挂一个 Host 插件，在插件生命周期内把 ai-hear
+# 分析服务注册给 dsh-mcp-manager；关掉插件即卸载服务器与工具。
+- insert:
+    - id: ai-hear-mcp
+      name: "@local/ai-hear-mcp"

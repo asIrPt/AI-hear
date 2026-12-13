@@ -84,6 +84,16 @@ node setup.mjs
 
 `analyze_music` 的 `asr` 默认 true；没有 LRC 时先查在线歌词库，再调用 ASR 生成歌词并对齐。`detail` 默认 `compact`（省 token），传 `full` 返回完整字段。
 
+MCP 管理器里的服务器不会出现在 Harness 的「插件」列表。需要带开关的插件条目时，装仓库里的插件壳：
+
+```bash
+node integrations/deepseek-harness/plugin-setup.mjs            # 默认 desktop profile
+node integrations/deepseek-harness/plugin-setup.mjs --profile web
+node integrations/deepseek-harness/plugin-setup.mjs --print    # 只打印
+```
+
+它把 profile 的 `package.json` 里 `@local/ai-hear-mcp` 指向本仓库 `integrations/deepseek-harness/plugin/`（`link:`），加入 `dsh.profile.bundles` 并建 `node_modules/@local` 目录联接；重启 Harness 后「插件」列表出现「AI Hear 音乐分析」，开关即启停 MCP 服务器。装了这个壳就不要再在 Settings → MCP 管理 里重复添加同名 `ai-hear`。
+
 ### Trae IDE 插件
 
 如果用户要求“让 Trae 能听音乐”或安装 Trae 插件，使用仓库根目录的 `trae-plugin/`：

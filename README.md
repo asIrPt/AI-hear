@@ -199,6 +199,18 @@ node setup.mjs
 
 `setup.mjs` 会同时安装 `integrations/server` 的依赖；分析服务没启动时，`analyze_music` 会自动在本机拉起 8787（远程地址不会）。
 
+### DeepSeek Harness 插件壳（在插件列表里开关）
+
+MCP 管理器里的服务器不会出现在「插件」列表。需要一行带开关的插件条目时，用 `integrations/deepseek-harness/plugin/` 这个壳：它是一个 dsh bundle，在插件生命周期内把 `ai-hear` 注册给 `dsh-mcp-manager`。
+
+```bash
+node integrations/deepseek-harness/plugin-setup.mjs            # 默认 desktop profile
+node integrations/deepseek-harness/plugin-setup.mjs --profile web
+node integrations/deepseek-harness/plugin-setup.mjs --print    # 只打印
+```
+
+安装器把 profile 的 `package.json` 里 `@local/ai-hear-mcp` 指向本仓库的 `plugin/` 目录（`link:` 依赖），加进 `dsh.profile.bundles`，并在 `node_modules/@local` 建目录联接。重启 Harness 后，**插件** 列表里会出现「AI Hear 音乐分析」，这一行的开关就是启停：关闭时卸载 MCP 服务器并撤回工具。插件默认使用自身所在的仓库路径，可用 `AI_HEAR_REPO` 覆盖；已经装了插件壳就不要再在 Settings → MCP 管理 里重复添加同名 `ai-hear`。
+
 ### Trae IDE 插件
 
 `trae-plugin/` 是一个自包含的 Trae MCP 插件：

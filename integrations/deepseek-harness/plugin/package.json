@@ -1,0 +1,27 @@
+{
+  "name": "@local/ai-hear-mcp",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Registers the local ai-hear music-analysis MCP server (analyze_music / music_analyzer_health / music_analyzer_start) with DeepSeek Harness.",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "icon": "./icon.svg",
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "MIT"
+}
