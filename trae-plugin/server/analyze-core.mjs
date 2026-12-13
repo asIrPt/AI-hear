@@ -22,6 +22,7 @@ import {
   parseLRC,
   alignLyrics,
   estimateKey,
+  rebuildEmotion,
   NOTE_NAMES,
 } from './music-analyzer.js';
 
@@ -49,7 +50,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.4.3 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.4.4 (+https://github.com/asIrPt/ai-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -977,6 +978,11 @@ export async function analyzeBuffer({
       }
     } else if (analysis.instruments) {
       analysis.instruments.source = 'heuristic';
+    }
+
+    // AST / 清唱结论覆盖启发式时间线后，用最终数据重算情感（织体连贯度）
+    if (analysis.instrumentTimelineSource === 'ast' || analysis.instrumentTimelineSource === 'vocal') {
+      analysis.emotion = rebuildEmotion(analysis);
     }
 
     if (vocal) {

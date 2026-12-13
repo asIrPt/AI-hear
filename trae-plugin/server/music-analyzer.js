@@ -1421,6 +1421,26 @@ function buildEmotion({
   };
 }
 
+/**
+ * 用指定的乐器时间线重算情感。
+ * analyze-core 拿到 AST 时间线后会覆盖 analysis.instrumentTimeline，
+ * 这里让情感里的织体连贯度跟着用最终数据，而不是最初的 JS 启发式结果。
+ */
+export function rebuildEmotion(analysis, instrumentTimeline = analysis.instrumentTimeline) {
+  if (!analysis) return null;
+  return buildEmotion({
+    key: analysis.key,
+    timbre: analysis.timbre,
+    melody: analysis.melody,
+    harmony: analysis.harmony,
+    rhythm: analysis.rhythm,
+    dynamics: analysis.dynamics,
+    loudness: analysis.loudness,
+    instrumentTimeline,
+    duration: analysis.duration,
+  });
+}
+
 /* ============================================================
  * 频谱走势曲线（分段质心 / 高频能量）
  * ============================================================ */
