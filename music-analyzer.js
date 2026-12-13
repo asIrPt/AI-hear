@@ -1394,9 +1394,10 @@ function buildEmotion({
 
   // 头名与次名的差距太小时给出不确定性，避免只报一个 primary 掩盖摇摆地带
   const margin = labels.length > 1 ? labels[0].score - labels[1].score : 100;
+  const ambiguous = margin < 8;
 
   const parts = [`整体听感偏向「${labels[0].name}」`];
-  if (margin < 8 && labels[1]) parts.push(`与「${labels[1].name}」接近（相差 ${margin} 分）`);
+  if (ambiguous && labels[1]) parts.push(`与「${labels[1].name}」难分（相差 ${margin} 分）`);
   if (key) parts.push(key.name);
   if (rhythm.bpm) parts.push(`${rhythm.tempoLabel}，约 ${Math.round(rhythm.bpm)} BPM`);
   if (timbre.labels && timbre.labels.brightness) parts.push(`音色${timbre.labels.brightness}`);
@@ -1417,6 +1418,7 @@ function buildEmotion({
     primary: labels[0].name,
     runnerUp: labels[1] ? { name: labels[1].name, score: labels[1].score } : null,
     margin,
+    ambiguous,
     summary: `${parts.join('，')}。`,
   };
 }

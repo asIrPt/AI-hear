@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.4.5**
+当前版本：**0.4.6**
 
 ## 0. 先决条件
 
@@ -50,7 +50,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 
 服务监听 `http://127.0.0.1:8790`，分析服务默认 `ASR_URL` 指向它。所有 bot 与 MCP 工具默认发送 `asr: true`；ASR 不可用时会退回纯音乐分析，不会让分析失败。
 
-同一服务还提供 `POST /instruments`：按 10 秒窗口返回乐器时间线（AudioSet AST，首次约 350MB 模型）。默认先用 Demucs 6 轨模型（`htdemucs_6s`）分轨再逐轨分类，额外拆出吉他/钢琴，避免吉他误判成钢琴；分析服务默认 `INSTRUMENTS_URL` 指向它，不可用时回退 JS 启发式。`INSTRUMENTS=0` 可关闭，`INSTRUMENT_STEMS=0` 关闭分轨，`INSTRUMENT_STEM_MODEL` 可换回 `htdemucs`，`INSTRUMENT_WINDOW_SEC` 调整分段秒数。AudioSet 词表没有琵琶、古筝、二胡等中文标签，这类乐器最多只能识别到“弹拨乐/管乐/弦乐”。
+同一服务还提供 `POST /instruments`：按 10 秒窗口返回乐器时间线（AudioSet AST，首次约 350MB 模型）。默认先用 Demucs 6 轨模型（`htdemucs_6s`）分轨再逐轨分类，额外拆出吉他/钢琴，避免吉他误判成钢琴；分析服务默认 `INSTRUMENTS_URL` 指向它，不可用时回退 JS 启发式。`INSTRUMENTS=0` 可关闭，`INSTRUMENT_STEMS=0` 关闭分轨，`INSTRUMENT_STEM_MODEL` 可换回 `htdemucs`，`INSTRUMENT_WINDOW_SEC` 调整分段秒数。分轨失败退回整曲分类时 `instrumentTimelineSource=ast-whole`，摘要会出现「整曲分类：分轨不可用」。AudioSet 词表没有琵琶、古筝、二胡等中文标签，这类乐器最多只能识别到“弹拨乐/管乐/弦乐”。
 
 `POST /vocal` 用 Demucs 分离人声轨并返回 16k 单声道 WAV 的 Base64；分析服务在 `vocal: true` 时调用它，输出性别、音域、平均音高、颤音、气声与演唱情感，并按 10 秒窗口给出“男声/女声/合唱”人声时间线（`VOCAL_WINDOW_SEC` 可调）。对唱会自动识别两个音区：低音区判男声、高音区判女声；同一窗口出现两个相距 7–16 半音的音高簇判为合唱；音高簇不稳定时按窗口中位音高兜底，≤200 Hz 判男声、≥240 Hz 判女声。纯音乐会被判定为“未检测到明显人声”。识别到清唱（人声能量长期占主导）时会跳过乐器结论并直接用原音频分析；`vocal_source=mix|original` 可强制来源。`VOCAL_URL` 可改地址，`DEMUCS=0` 会关闭。
 
@@ -185,7 +185,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.4.5","ffmpeg":true}
+{"ok":true,"version":"0.4.6","ffmpeg":true}
 ```
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
@@ -271,7 +271,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.4.5",
+  "version": "0.4.6",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -295,4 +295,4 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.4.5`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.4.6`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。

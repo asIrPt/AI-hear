@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.4.5**
+> 当前版本：**0.4.6**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -11,13 +11,13 @@
 - **音高**：逐帧基频、音名、八度、音分偏差、音域、主导音
 - **调性**：12 音级色谱 + Krumhansl-Schmuckler 轮廓，输出大小调、置信度与候选
 - **音色**：频谱质心、滚降、平坦度、带宽、频谱通量、过零率、谐波能量比、奇偶谐波比
-- **乐器推测**：结合频谱分布、谐波结构、起音瞬态与持续音特征，推测钢琴、吉他、弦乐、贝斯、管乐、合成器、鼓/打击乐等主要乐器及候选；ASR 服务可用时改用 AudioSet AST 模型按 10 秒逐段识别，输出“0:10–0:20 笛子/长笛”这样的乐器时间线，避免整曲平均把中段乐器冲淡。分轨默认用 `htdemucs_6s` 额外拆出吉他/钢琴两轨，减少“吉他听成钢琴”
+- **乐器推测**：结合频谱分布、谐波结构、起音瞬态与持续音特征，推测钢琴、吉他、弦乐、贝斯、管乐、合成器、鼓/打击乐等主要乐器及候选；ASR 服务可用时改用 AudioSet AST 模型按 10 秒逐段识别，输出“0:10–0:20 笛子/长笛”这样的乐器时间线，避免整曲平均把中段乐器冲淡。分轨默认用 `htdemucs_6s` 额外拆出吉他/钢琴两轨，减少“吉他听成钢琴”；分轨不可用时会退回整曲分类，此时 `instrumentTimelineSource=ast-whole`，摘要里会写「整曲分类：分轨不可用」
 - **人声分析**：`vocal: true` 时用 Demucs 分离人声轨，单独分析推测性别、音域、平均音高、颤音、气声比例与演唱情感，并按时间窗输出“男声/女声/合唱”人声时间线；对唱/合唱会自动识别两个音区，低音区判男声、高音区判女声，同一窗口出现两个相距 7–16 半音的音高簇则判合唱；音高簇不够稳定时（清唱、气口多）按窗口中位音高兜底，≤200 Hz 判男声、≥240 Hz 判女声。识别到清唱（人声轨能量长期占主导）时自动跳过乐器结论，并直接用原音频分析，避免分离损伤气息与颤音。纯音乐会被判定为“未检测到明显人声”
 - **频谱走势**：按时间窗计算频谱质心与高频能量曲线，输出趋势、波动、峰值位置和归一化签名；签名按各自均值归一化，适合区分平均值相同但走势不同的变奏
 - **旋律走向**：音高轮廓、级进/跳进比例、音程分布、音符密度
 - **和声走向**：和弦识别、罗马数字进行（如 `I → V → vi → IV`）、调内/变化音比例
 - **节奏与力度**：BPM、起音密度、节奏规整度、渐强/渐弱
-- **情感推断**：愉悦度、唤醒度、紧张度、温暖度，以及欢快明亮/温柔抒情/忧郁感伤等倾向；头名与次名差距小于 8 分时会在摘要里标明“接近”
+- **情感推断**：愉悦度、唤醒度、紧张度、温暖度，以及欢快明亮/温柔抒情/忧郁感伤等倾向；头名与次名差距小于 8 分时视为并列，文本里同时给出两个标签（`ambiguous=true`）
 - **歌词对齐**：解析 LRC，逐句对齐旋律、和弦、响度
 - **格式支持**：WAV、SILK（QQ/微信语音）内置解码；MP3/OGG/FLAC/M4A/AMR 等音频和 MP4/MOV/MKV/WEBM 等视频容器通过 ffmpeg 解码（视频自动抽音轨）
 
@@ -34,7 +34,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.4.5）
+├─ VERSION                  # 仓库版本（0.4.6）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -356,7 +356,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.4.5","ffmpeg":true}
+{"ok":true,"version":"0.4.6","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -397,7 +397,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.4.5","ffmpeg":true}
+{"ok":true,"version":"0.4.6","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -715,17 +715,17 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.4.5**，见根目录 `VERSION`。
+当前仓库版本 **0.4.6**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.4.5
-- `integrations/server/package.json`：0.4.5
-- `integrations/asr`：0.4.5
-- Koishi / Discord / Telegram / WeChat 适配器：0.4.5
-- Mirai 插件描述：0.4.5
-- `integrations/deepseek-harness`：0.4.5
-- `integrations/workbuddy`：0.4.5
-- `trae-plugin`：0.4.5
-- `manifest.json` / `AGENTS.md`：0.4.5
+- `package.json`（分析内核）：0.4.6
+- `integrations/server/package.json`：0.4.6
+- `integrations/asr`：0.4.6
+- Koishi / Discord / Telegram / WeChat 适配器：0.4.6
+- Mirai 插件描述：0.4.6
+- `integrations/deepseek-harness`：0.4.6
+- `integrations/workbuddy`：0.4.6
+- `trae-plugin`：0.4.6
+- `manifest.json` / `AGENTS.md`：0.4.6
 
 ## 已知限制
 

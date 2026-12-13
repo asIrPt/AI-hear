@@ -50,7 +50,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.4.5 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.4.6 (+https://github.com/asIrPt/ai-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -922,6 +922,9 @@ export async function analyzeBuffer({
       try {
         const result = await classifyInstruments(asrBuffer, asrFilename);
         const segments = Array.isArray(result.segments) ? result.segments : [];
+        // stems 为空说明分轨失败，音频是按整曲分类的；这个降级必须显式标出来
+        const stemNames = Array.isArray(result.stems) ? result.stems : null;
+        const wholeTrack = stemNames !== null && stemNames.length === 0;
         if (segments.length) {
           analysis.instrumentTimeline = segments.map((segment) => ({
             start: segment.start,
@@ -932,7 +935,8 @@ export async function analyzeBuffer({
             strength: segment.strength,
             labels: segment.labels,
           }));
-          analysis.instrumentTimelineSource = 'ast';
+          analysis.instrumentTimelineSource = wholeTrack ? 'ast-whole' : 'ast';
+          analysis.instrumentStems = stemNames;
         }
         if (result.instruments) {
           analysis.instruments = {
@@ -981,7 +985,11 @@ export async function analyzeBuffer({
     }
 
     // AST / 清唱结论覆盖启发式时间线后，用最终数据重算情感（织体连贯度）
-    if (analysis.instrumentTimelineSource === 'ast' || analysis.instrumentTimelineSource === 'vocal') {
+    if (
+      analysis.instrumentTimelineSource === 'ast' ||
+      analysis.instrumentTimelineSource === 'ast-whole' ||
+      analysis.instrumentTimelineSource === 'vocal'
+    ) {
       analysis.emotion = rebuildEmotion(analysis);
     }
 
@@ -1046,6 +1054,9 @@ function buildText(result) {
         .slice(0, 2);
       const suffix = others.length ? `；候选 ${others.join('、')}` : '';
       lines.push(`乐器：${ins.primary}（推测 ${Math.round(ins.confidence * 100)}%）${suffix}`);
+      if (result.instrumentTimelineSource === 'ast-whole') {
+        lines.push('整曲分类：分轨不可用');
+      }
     }
   }
   if (result.instrumentTimeline && result.instrumentTimeline.length) {
@@ -1086,8 +1097,12 @@ function buildText(result) {
     );
   }
   const d = result.emotion.dimensions;
+  const emotionLabel =
+    result.emotion.ambiguous && result.emotion.runnerUp
+      ? `${result.emotion.primary} / ${result.emotion.runnerUp.name}`
+      : result.emotion.primary;
   lines.push(
-    `情感：${result.emotion.primary}（愉悦 ${d.valence} / 唤醒 ${d.arousal} / 紧张 ${d.tension} / 温暖 ${d.warmth}）`,
+    `情感：${emotionLabel}（愉悦 ${d.valence} / 唤醒 ${d.arousal} / 紧张 ${d.tension} / 温暖 ${d.warmth}）`,
   );
   if (result.lyrics) {
     const source =
@@ -1226,6 +1241,9 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
       primary: em.primary,
       dimensions: em.dimensions,
       labels: em.labels,
+      runnerUp: em.runnerUp || null,
+      margin: em.margin ?? null,
+      ambiguous: em.ambiguous === true,
       summary: em.summary,
     },
     loudness: {
@@ -1413,6 +1431,9 @@ export function buildCompactSummary(
     emotion: {
       primary: analysis.emotion.primary,
       dimensions: analysis.emotion.dimensions,
+      runnerUp: analysis.emotion.runnerUp || null,
+      margin: analysis.emotion.margin ?? null,
+      ambiguous: analysis.emotion.ambiguous === true,
     },
     lyrics: alignment
       ? {
