@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.4.2**
+当前版本：**0.4.3**
 
 ## 0. 先决条件
 
@@ -78,11 +78,12 @@ node setup.mjs
 
 工具名：
 
-- `mcp__ai-hear__analyze_music`（参数：`file_path`，可选 `lrc_path`、`asr`、`asr_url`、`title`、`artist`、`detail`、`vocal` 默认 false、`vocal_source`）
+- `mcp__ai-hear__analyze_music`（参数：`file_path`，可选 `lrc_path`、`asr`、`asr_url`、`title`、`artist`、`detail` 默认 minimal、`vocal` 默认 false、`vocal_source`、`image` 默认 false）
 - `mcp__ai-hear__music_analyzer_health`
 - `mcp__ai-hear__music_analyzer_start`（参数：可选 `port`）
+- `mcp__ai-hear__query_analysis`（参数：`file_path`、`start`、`end` 单次最多 120 秒、可选 `asr` / `vocal` / `sections`）
 
-`analyze_music` 的 `asr` 默认 true；没有 LRC 时先查在线歌词库，再调用 ASR 生成歌词并对齐。`detail` 默认 `compact`（省 token），传 `full` 返回完整字段。
+`analyze_music` 的 `asr` 默认 true；没有 LRC 时先查在线歌词库，再调用 ASR 生成歌词并对齐。`detail` 默认 `minimal`（约 1 KB、几百 token，只回十几个标量），传 `compact` 才带逐窗时间线，传 `full` 返回完整字段；`image: true` 额外返回 1000×500 频谱图（JPEG）。整首逐窗数据不要一次拉完，用 `query_analysis` 按秒取：同一文件首次会分析并缓存，后续只返回该段窗口/乐器/曲线/歌词，通常几百字节。
 
 MCP 管理器里的服务器不会出现在 Harness 的「插件」列表。需要带开关的插件条目时，装仓库里的插件壳：
 
@@ -184,7 +185,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.4.2","ffmpeg":true}
+{"ok":true,"version":"0.4.3","ffmpeg":true}
 ```
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
@@ -270,7 +271,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.4.2",
+  "version": "0.4.3",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -294,4 +295,4 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.4.2`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.4.3`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。

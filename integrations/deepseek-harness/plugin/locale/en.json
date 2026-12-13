@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "AI Hear music analysis",
-    "description": "Registers the local ai-hear MCP server so the agent can analyze audio and video: key, melody, harmony, rhythm, timbre, instruments, vocals and lyric alignment. Tools: analyze_music, music_analyzer_health, music_analyzer_start.",
+    "description": "Registers the local ai-hear MCP server so the agent can analyze audio and video: key, melody, harmony, rhythm, timbre, instruments, vocals and lyric alignment, plus spectrogram images and per-second queries. Tools: analyze_music, query_analysis, music_analyzer_health, music_analyzer_start.",
     "detail": "docs/DETAIL.md"
   }
 }

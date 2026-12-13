@@ -20,11 +20,18 @@
  *     }
  */
 import http from 'node:http';
-import { analyzeBuffer, buildSummary, buildCompactSummary, hasFfmpeg } from './analyze-core.mjs';
+import {
+  analyzeBuffer,
+  buildSummary,
+  buildCompactSummary,
+  buildMinimalSummary,
+  renderSpectrogram,
+  hasFfmpeg,
+} from './analyze-core.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.4.2';
+const VERSION = '0.4.3';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 
@@ -77,6 +84,31 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { ok: true, version: VERSION, ffmpeg: ffmpegAvailable });
   }
 
+  if (req.method === 'POST' && url.pathname === '/spectrogram') {
+    try {
+      const raw = await readBody(req);
+      const payload = JSON.parse(raw.toString('utf8'));
+      if (!payload || !payload.audioBase64) throw new Error('缺少 audioBase64');
+      const audio = Buffer.from(payload.audioBase64, 'base64');
+      if (!audio.length) throw new Error('媒体数据为空');
+      if (audio.length > MAX_AUDIO) throw new Error('媒体文件过大（音频/视频上限 40MB）');
+      const width = Math.min(2000, Math.max(320, Number(payload.width) || 1000));
+      const height = Math.min(1200, Math.max(200, Number(payload.height) || 500));
+      const image = await renderSpectrogram(audio, payload.filename || 'audio.bin', { width, height });
+      return send(res, 200, {
+        ok: true,
+        mimeType: image.mimeType,
+        imageBase64: image.base64,
+        bytes: image.bytes,
+        width: image.width,
+        height: image.height,
+      });
+    } catch (err) {
+      console.error('[spectrogram]', err);
+      return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+    }
+  }
+
   if (req.method !== 'POST' || url.pathname !== '/analyze') {
     return send(res, 404, { ok: false, error: 'Not found' });
   }
@@ -103,11 +135,13 @@ const server = http.createServer(async (req, res) => {
       vocalSource: payload.vocalSource,
       options: payload.options || {},
     });
-    const detail = payload.detail === 'compact' ? 'compact' : 'full';
+    const detail = ['compact', 'minimal'].includes(payload.detail) ? payload.detail : 'full';
     const summary =
-      detail === 'compact'
-        ? buildCompactSummary(analysis, alignment, payload.filename || 'audio', asr, lyricsLookup)
-        : buildSummary(analysis, alignment, payload.filename || 'audio', asr, lyricsLookup);
+      detail === 'minimal'
+        ? buildMinimalSummary(analysis, alignment, payload.filename || 'audio', asr, lyricsLookup)
+        : detail === 'compact'
+          ? buildCompactSummary(analysis, alignment, payload.filename || 'audio', asr, lyricsLookup)
+          : buildSummary(analysis, alignment, payload.filename || 'audio', asr, lyricsLookup);
     send(res, 200, { ok: true, detail, text: summary.text, result: summary.result });
   } catch (err) {
     console.error('[analyze]', err);

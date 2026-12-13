@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.4.2';
+const VERSION = '0.4.3';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -62,6 +62,52 @@ async function fetchHealth(endpoint, timeoutMs = 2500) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** /analyze 地址换成 /spectrogram */
+function spectrogramUrl(endpoint) {
+  const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
+  return value.endsWith('/analyze')
+    ? `${value.slice(0, -'/analyze'.length)}/spectrogram`
+    : `${value}/spectrogram`;
+}
+
+async function fetchSpectrogram(buffer, filename, endpoint, width = 1000, height = 500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 120000);
+  try {
+    const response = await fetch(spectrogramUrl(endpoint), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({ audioBase64: buffer.toString('base64'), filename, width, height }),
+    });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || '频谱图服务返回异常');
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* 分析结果缓存：同一文件按 路径+大小+修改时间 复用，供按段查询 */
+const ANALYSIS_CACHE = new Map();
+const CACHE_LIMIT = 6;
+
+function cacheGet(key) {
+  const hit = ANALYSIS_CACHE.get(key);
+  if (!hit) return null;
+  ANALYSIS_CACHE.delete(key);
+  ANALYSIS_CACHE.set(key, hit);
+  return hit;
+}
+
+function cachePut(key, value) {
+  if (ANALYSIS_CACHE.has(key)) ANALYSIS_CACHE.delete(key);
+  while (ANALYSIS_CACHE.size >= CACHE_LIMIT) {
+    ANALYSIS_CACHE.delete(ANALYSIS_CACHE.keys().next().value);
+  }
+  ANALYSIS_CACHE.set(key, value);
 }
 
 async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, title = '', artist = '', detail = 'compact', vocal = false, vocalSource = 'auto') {
@@ -135,6 +181,30 @@ async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, titl
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** 取（并缓存）一份 compact 分析结果，供按段时间查询复用 */
+async function loadAnalysis(filePath, endpoint, asr = false, vocal = false) {
+  const absolute = path.resolve(filePath);
+  const stat = await fs.stat(absolute).catch(() => null);
+  if (!stat || !stat.isFile()) throw new Error(`媒体文件不存在：${absolute}`);
+  const key = `${absolute}:${stat.size}:${stat.mtimeMs}`;
+  const cached = cacheGet(key);
+  if (cached) return cached;
+  const data = await analyzeFile(
+    filePath,
+    '',
+    endpoint,
+    asr === true,
+    undefined,
+    '',
+    '',
+    'compact',
+    vocal === true,
+    'auto',
+  );
+  cachePut(key, data.result);
+  return data.result;
 }
 
 async function startServer(port) {
@@ -233,15 +303,93 @@ server.registerTool(
       title: z.string().optional().describe('可选，歌名；用于在线歌词库匹配，不填则从文件名解析'),
       artist: z.string().optional().describe('可选，歌手；用于在线歌词库匹配，不填则从文件名解析'),
       detail: z
-        .enum(['compact', 'full'])
+        .enum(['minimal', 'compact', 'full'])
         .optional()
-        .describe('返回详细程度：compact（默认，省 token）或 full'),
+        .describe('返回详细程度：minimal（默认，只回十几个标量）、compact（含逐窗时间线）、full（完整字段）'),
+      image: z
+        .boolean()
+        .optional()
+        .describe('是否额外返回一张 1000×500 的整段频谱图（PNG），比逐窗 JSON 更省 token，默认 false'),
     },
   },
-  async ({ file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal, vocal_source }) => {
+  async ({ file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal, vocal_source, image }) => {
     try {
-      const data = await analyzeFile(file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal, vocal_source);
-      return textResult(`${data.text}\n\n${JSON.stringify(data.result)}`);
+      const data = await analyzeFile(file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail || 'minimal', vocal, vocal_source);
+      const content = [{ type: 'text', text: `${data.text}\n\n${JSON.stringify(data.result)}` }];
+      if (image === true) {
+        try {
+          const buffer = await fs.readFile(path.resolve(file_path));
+          const picture = await fetchSpectrogram(buffer, path.basename(file_path), endpoint);
+          content.push({
+            type: 'image',
+            data: picture.imageBase64,
+            mimeType: picture.mimeType || 'image/png',
+          });
+        } catch (err) {
+          content.push({ type: 'text', text: `频谱图生成失败：${err && err.message ? err.message : err}` });
+        }
+      }
+      return { content };
+    } catch (err) {
+      return errorResult(err && err.message ? err.message : String(err));
+    }
+  },
+);
+
+server.registerTool(
+  'query_analysis',
+  {
+    title: '按时间段查询分析细节',
+    description:
+      '只取指定秒段的分析细节：该段的时间窗（调性/和弦/响度/亮度）、乐器段、频谱曲线点、歌词句。首次查询会先跑一次分析并缓存（同一文件后续查询不再重算），这样整首的逐窗数据不必每次都塞进对话。',
+    inputSchema: {
+      file_path: z.string().describe('音频/视频文件的绝对路径'),
+      start: z.number().min(0).optional().describe('起始秒，默认 0'),
+      end: z.number().min(0).optional().describe('结束秒，默认取 start+10（单次最多 120 秒）'),
+      asr: z.boolean().optional().describe('首次分析时是否跑 ASR 歌词识别，默认 false'),
+      vocal: z.boolean().optional().describe('首次分析时是否做人声分析，默认 false'),
+      sections: z
+        .array(z.enum(['windows', 'instruments', 'curve', 'lyrics', 'emotion']))
+        .optional()
+        .describe('要返回的段落，默认全部；只要某几项时传数组可进一步省 token'),
+      endpoint: z.string().optional().describe('可选，分析服务地址'),
+    },
+  },
+  async ({ file_path, start, end, asr, vocal, sections, endpoint }) => {
+    try {
+      const analysis = await loadAnalysis(file_path, endpoint, asr, vocal);
+      const duration = Number(analysis.durationSec) || 0;
+      const from = Math.max(0, Math.min(Number(start) || 0, Math.max(0, duration - 0.1)));
+      const to = Math.max(from + 0.1, Math.min(Number(end) || from + 10, from + 120, duration));
+      const wanted = Array.isArray(sections) && sections.length
+        ? sections
+        : ['windows', 'instruments', 'curve', 'lyrics', 'emotion'];
+
+      const out = {
+        file: analysis.file,
+        range: { start: Number(from.toFixed(1)), end: Number(to.toFixed(1)) },
+        durationSec: analysis.durationSec,
+      };
+      if (wanted.includes('windows')) {
+        out.windows = (analysis.windows || []).filter((w) => w.t < to && w.end > from);
+      }
+      if (wanted.includes('instruments')) {
+        out.instruments = (analysis.instrumentTimeline || []).filter((seg) => seg.start < to && seg.end > from);
+      }
+      if (wanted.includes('curve') && analysis.spectralCurve) {
+        out.curve = {
+          windowSec: analysis.spectralCurve.windowSec,
+          points: analysis.spectralCurve.points.filter((point) => point[0] >= from && point[0] <= to),
+        };
+      }
+      if (wanted.includes('lyrics') && analysis.lyrics) {
+        out.lyrics = {
+          source: analysis.lyrics.source,
+          lines: (analysis.lyrics.lines || []).filter((line) => line.t >= from && line.t <= to),
+        };
+      }
+      if (wanted.includes('emotion')) out.emotion = analysis.emotion;
+      return textResult(JSON.stringify(out));
     } catch (err) {
       return errorResult(err && err.message ? err.message : String(err));
     }

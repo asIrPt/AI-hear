@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.4.2**
+> 当前版本：**0.4.3**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -34,7 +34,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.4.2）
+├─ VERSION                  # 仓库版本（0.4.3）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -194,8 +194,11 @@ node setup.mjs
 - `mcp__ai-hear__analyze_music`
 - `mcp__ai-hear__music_analyzer_health`
 - `mcp__ai-hear__music_analyzer_start`
+- `mcp__ai-hear__query_analysis`
 
-`analyze_music` 支持 `file_path`、可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`（`auto` / `mix` / `original`）。没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。`detail` 默认 `compact`：只返回摘要、全局特征和歌词时间轴；传 `full` 才返回完整字段。纯音乐没有歌词时会返回按时间窗汇总的特征。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标；清唱会自动改用原音频并跳过乐器结论。
+`analyze_music` 支持 `file_path`、可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`（`auto` / `mix` / `original`）、`image`（默认 false）。`detail` 默认 `minimal`：只回文件时长、调性、BPM、音色标签、主乐器、人声概要、情感四维与标签（约 1 KB，几百 token）；`compact` 才带逐窗时间线、乐器时间线与频谱曲线，`full` 返回完整字段。传 `image: true` 会额外返回一张 1000×500 的频谱图（JPEG，约 200 KB），比逐窗 JSON 便宜得多；没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标；清唱会自动改用原音频并跳过乐器结论。
+
+`query_analysis` 按秒取细节：`file_path`、`start`、`end`（单次最多 120 秒）、可选 `asr` / `vocal`（首次分析时是否开启）、`sections`（`windows` / `instruments` / `curve` / `lyrics` / `emotion`）。同一文件首次调用会跑一次分析并在进程内缓存（按路径+大小+修改时间），后续查询不再重算，返回只包含该时间段的窗口、乐器段、曲线点和歌词句，通常几百字节。这样整首逐窗数据不必每次都进对话。
 
 `setup.mjs` 会同时安装 `integrations/server` 的依赖；分析服务没启动时，`analyze_music` 会自动在本机拉起 8787（远程地址不会）。
 
@@ -353,7 +356,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.4.2","ffmpeg":true}
+{"ok":true,"version":"0.4.3","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -394,7 +397,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.4.2","ffmpeg":true}
+{"ok":true,"version":"0.4.3","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -712,17 +715,17 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.4.2**，见根目录 `VERSION`。
+当前仓库版本 **0.4.3**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.4.2
-- `integrations/server/package.json`：0.4.2
-- `integrations/asr`：0.4.2
-- Koishi / Discord / Telegram / WeChat 适配器：0.4.2
-- Mirai 插件描述：0.4.2
-- `integrations/deepseek-harness`：0.4.2
-- `integrations/workbuddy`：0.4.2
-- `trae-plugin`：0.4.2
-- `manifest.json` / `AGENTS.md`：0.4.2
+- `package.json`（分析内核）：0.4.3
+- `integrations/server/package.json`：0.4.3
+- `integrations/asr`：0.4.3
+- Koishi / Discord / Telegram / WeChat 适配器：0.4.3
+- Mirai 插件描述：0.4.3
+- `integrations/deepseek-harness`：0.4.3
+- `integrations/workbuddy`：0.4.3
+- `trae-plugin`：0.4.3
+- `manifest.json` / `AGENTS.md`：0.4.3
 
 ## 已知限制
 

@@ -48,7 +48,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.4.2 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.4.3 (+https://github.com/asIrPt/ai-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -1445,4 +1445,134 @@ export function buildCompactSummary(
 
   if (!alignment) result.windows = buildCompactWindows(analysis, COMPACT_WINDOW_SEC);
   return { text, result };
+}
+
+/**
+ * 面向 LLM 的最小结果：只回十几个标量，逐窗/逐句/曲线数据留给 query_analysis 按需取。
+ */
+export function buildMinimalSummary(analysis, alignment, filename = 'audio', asr = null, lyricsLookup = null) {
+  const num = (value, digits = 2) => (Number.isFinite(value) ? Number(value.toFixed(digits)) : null);
+  const key = analysis.key;
+  const timbre = analysis.timbre;
+  const emotion = analysis.emotion;
+  const vocal = analysis.vocal && analysis.vocal.available ? analysis.vocal : null;
+  const minutes = Math.floor((analysis.duration || 0) / 60);
+  const seconds = String(Math.round((analysis.duration || 0) % 60)).padStart(2, '0');
+
+  const result = {
+    file: filename,
+    durationSec: num(analysis.duration, 1),
+    key: key ? { name: key.name, confidence: num(key.confidence) } : null,
+    bpm: analysis.rhythm.bpm ? Math.round(analysis.rhythm.bpm) : null,
+    tempo: analysis.rhythm.tempoLabel,
+    timbre: timbre.labels
+      ? {
+          brightness: timbre.labels.brightness,
+          harmonicity: timbre.labels.harmonicity,
+          centroidHz: Math.round(timbre.centroid),
+        }
+      : null,
+    instruments: analysis.instruments
+      ? {
+          primary: analysis.instruments.primary,
+          confidence: num(analysis.instruments.confidence),
+          source: analysis.instruments.source || null,
+        }
+      : null,
+    cappella: Boolean(analysis.cappella),
+    vocal: vocal
+      ? {
+          gender: vocal.gender,
+          medianNote: vocal.medianNote,
+          medianHz: vocal.medianHz,
+          pitchRange: vocal.pitchRange,
+          vibrato: vocal.vibrato ? { rateHz: vocal.vibrato.rateHz, depthCents: vocal.vibrato.depthCents } : null,
+          source: vocal.source || null,
+        }
+      : null,
+    emotion: {
+      primary: emotion.primary,
+      dimensions: emotion.dimensions,
+      runnerUp: emotion.runnerUp ? emotion.runnerUp.name : null,
+      margin: emotion.margin ?? null,
+    },
+    lyrics: alignment
+      ? {
+          source: alignment.source || 'lrc',
+          lineCount: alignment.lineCount,
+          lowConfidenceCount: alignment.lowConfidenceCount ?? null,
+        }
+      : null,
+    available: {
+      windows: alignment ? 0 : buildCompactWindows(analysis, COMPACT_WINDOW_SEC).length,
+      instrumentSegments: (analysis.instrumentTimeline || []).length,
+      curvePoints: analysis.spectralCurve ? analysis.spectralCurve.points.length : 0,
+      lyricLines: alignment ? alignment.lines.length : 0,
+      query: 'query_analysis(file_path, start, end) 按秒取窗口/乐器/曲线/歌词',
+    },
+  };
+
+  const parts = [`《${filename}》 ${minutes}:${seconds}`];
+  if (key) parts.push(`${key.name}（${Math.round((key.confidence || 0) * 100)}%）`);
+  if (analysis.rhythm.bpm) parts.push(`${analysis.rhythm.tempoLabel} ≈ ${Math.round(analysis.rhythm.bpm)} BPM`);
+  if (timbre.labels) parts.push(`音色${timbre.labels.brightness}`);
+  if (analysis.instruments) {
+    parts.push(`乐器 ${analysis.instruments.primary}（${Math.round((analysis.instruments.confidence || 0) * 100)}%）`);
+  }
+  if (analysis.cappella) parts.push('清唱');
+  if (vocal) parts.push(`人声 ${vocal.gender} · ${vocal.medianNote}`);
+  parts.push(
+    `情感 ${emotion.primary}（${emotion.dimensions.valence}/${emotion.dimensions.arousal}/${emotion.dimensions.tension}/${emotion.dimensions.warmth}）`,
+  );
+  if (alignment) {
+    const low = alignment.lowConfidenceCount ? `，${alignment.lowConfidenceCount} 处存疑` : '';
+    parts.push(`歌词 ${alignment.lineCount} 句${low}`);
+  }
+
+  return { text: `${parts.join(' · ')}\n需要细节时用 query_analysis 取指定秒段。`, result };
+}
+
+/**
+ * 用 ffmpeg 生成整段频谱图（PNG Base64），比逐窗 JSON 更省 token。
+ */
+export async function renderSpectrogram(
+  buffer,
+  filename = 'audio.bin',
+  { width = 1000, height = 500, format = 'jpeg', quality = 4, ffmpegPath = DEFAULT_FFMPEG } = {},
+) {
+  const ext = path.extname(filename) || '.wav';
+  const inputPath = path.join(os.tmpdir(), `ai-hear-spec-${randomUUID()}${ext}`);
+  const outputExt = format === 'png' ? 'png' : 'jpg';
+  const outputPath = path.join(os.tmpdir(), `ai-hear-spec-${randomUUID()}.${outputExt}`);
+  await writeFile(inputPath, buffer);
+  try {
+    const args = [
+      '-v',
+      'error',
+      '-y',
+      '-i',
+      inputPath,
+      '-lavfi',
+      `showspectrumpic=s=${width}x${height}:legend=0:color=intensity:scale=log`,
+      '-frames:v',
+      '1',
+    ];
+    if (outputExt === 'jpg') args.push('-c:v', 'mjpeg', '-q:v', String(quality));
+    args.push(outputPath);
+    await execFileAsync(ffmpegPath, args, { timeout: 120000, maxBuffer: 8 * 1024 * 1024 });
+    const image = await readFile(outputPath);
+    return {
+      width,
+      height,
+      mimeType: outputExt === 'jpg' ? 'image/jpeg' : 'image/png',
+      base64: image.toString('base64'),
+      bytes: image.length,
+    };
+  } catch (err) {
+    if (err && err.code === 'ENOENT') throw new Error('生成频谱图需要 ffmpeg，请先安装或设置 FFMPEG_PATH');
+    throw err;
+  } finally {
+    await unlink(inputPath).catch(() => {});
+    await unlink(outputPath).catch(() => {});
+  }
 }
