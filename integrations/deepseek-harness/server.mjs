@@ -23,7 +23,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.5.3';
+const VERSION = '0.5.4';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -171,6 +171,8 @@ async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, titl
     });
     const data = await response.json();
     if (!data.ok) throw new Error(data.error || '分析服务返回异常');
+    // 记录实际产出测量的进程版本：/health 反映的是运行中的代码，而不是磁盘上的文件
+    data.analyzedBy = health.version || null;
     return data;
   } catch (err) {
     if (err && err.name === 'AbortError') throw new Error('分析超时（300 秒）');
@@ -204,8 +206,10 @@ async function loadAnalysis(filePath, endpoint, asr = false, vocal = false) {
     vocal === true,
     'auto',
   );
-  cachePut(key, data.result);
-  return data.result;
+  const result = data.result;
+  if (result) result.analyzedBy = data.analyzedBy || null;
+  cachePut(key, result);
+  return result;
 }
 
 async function startServer(port) {

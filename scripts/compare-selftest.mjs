@@ -43,16 +43,20 @@ const crossingChain = (segments, crossings) => {
 {
   const a = buildArtifact(makeAnalysis({ file: 'a', values: ramp }));
   const result = compareArtifacts(a, a);
-  const edges = Object.values(result.metrics).reduce(
-    (sum, item) => sum + (item.absolute ? item.absolute.segments.length + item.percentile.segments.length : 0),
-    0,
+  const perMetric = Object.values(result.metrics);
+  check(
+    'self-compare 0 edges per metric',
+    perMetric.every((item) => !item.absolute || (item.absolute.segments.length === 0 && item.percentile.segments.length === 0)),
   );
-  const crossings = Object.values(result.metrics).reduce(
-    (sum, item) => sum + (item.absolute ? item.absolute.crossings.length + item.percentile.crossings.length : 0),
-    0,
+  check(
+    'self-compare 0 crossings per metric',
+    perMetric.every((item) => !item.absolute || (item.absolute.crossings.length === 0 && item.percentile.crossings.length === 0)),
   );
-  check('self-compare 0 edges', edges === 0, `edges=${edges}`);
-  check('self-compare 0 crossings', crossings === 0, `crossings=${crossings}`);
+  check(
+    'self-compare 0 handovers per metric',
+    Object.values(result.handovers).every((item) => item.count === 0 && item.undecidable === 0 && item.lowConfidence === 0),
+    JSON.stringify(result.handovers),
+  );
   check('self-compare flagged', result.sameInput === true);
   check('output has content id', typeof result.id === 'string' && result.id.startsWith('cmp_'), result.id);
   check('output has parent hashes', result.parents.a.hash === a.hash && result.parents.b.hash === a.hash);
@@ -383,6 +387,42 @@ const crossingChain = (segments, crossings) => {
     result.disagreements.every((item) => item.interval[1] - item.interval[0] >= 10 - 1e-6),
     JSON.stringify(result.disagreements.map((item) => item.interval)),
   );
+}
+
+// 20. 版本轴：impl 只记关系层版本，实测版本由 analyzedBy 单独记
+{
+  const base = makeAnalysis({ file: 'a', values: ramp });
+  const without = buildArtifact(base);
+  check('analyzedBy is null when the caller does not stamp it', without.version.analyzedBy === null, JSON.stringify(without.version));
+  const stamped = buildArtifact({ ...base, analyzedBy: '0.5.2' });
+  check('analyzedBy keeps the measuring version', stamped.version.analyzedBy === '0.5.2', JSON.stringify(stamped.version));
+  check('impl stays the compare-core version', stamped.version.impl !== stamped.version.analyzedBy, JSON.stringify(stamped.version));
+  const result = compareArtifacts(stamped, stamped);
+  check(
+    'parents carry analyzedBy',
+    result.parents.a.artifact.analyzedBy === '0.5.2' && result.parents.b.artifact.analyzedBy === '0.5.2',
+    JSON.stringify(result.parents.a.artifact),
+  );
+}
+
+// 21. 边界截断只做标注：贴住观测末端的段不因此改判显著性或置信度
+{
+  const flat = Array.from({ length: 24 }, () => 350);
+  const tail = flat.map((value, i) => (i >= 21 ? value + 300 : value));
+  const result = compareArtifacts(
+    buildArtifact(makeAnalysis({ file: 'a', values: tail })),
+    buildArtifact(makeAnalysis({ file: 'b', values: flat })),
+  );
+  const segment = result.metrics['spectral.centroid_hz'].absolute.segments[0];
+  check('right-censored segment is marked', segment && segment.censored === 'end', JSON.stringify(segment));
+  check('censoring does not decide confidence', segment && typeof segment.confidence === 'string', JSON.stringify(segment));
+
+  const middle = flat.map((value, i) => (i >= 5 && i < 11 ? value + 300 : value));
+  const inner = compareArtifacts(
+    buildArtifact(makeAnalysis({ file: 'a', values: middle })),
+    buildArtifact(makeAnalysis({ file: 'b', values: flat })),
+  ).metrics['spectral.centroid_hz'].absolute.segments[0];
+  check('segment away from the edges is not censored', inner && inner.censored === null, JSON.stringify(inner));
 }
 
 console.log(failed === 0 ? '\nall compare selftests passed' : `\n${failed} check(s) failed`);

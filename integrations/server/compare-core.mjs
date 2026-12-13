@@ -14,7 +14,7 @@
  */
 import { createHash } from 'node:crypto';
 
-export const VERSION = '0.5.3';
+export const VERSION = '0.5.4';
 
 /** 容差表：所有数字都必须有出处；改这里必须升 rev，容差哈希随结果输出。 */
 export const TOLERANCE = Object.freeze({
@@ -253,7 +253,10 @@ export function buildArtifact(analysis) {
       construct: CONSTRUCT_VER,
       constructs: CONSTRUCT_HASHES,
       tolerance: TOLERANCE_VER,
+      /** 关系层（本文件）的实现版本 */
       impl: VERSION,
+      /** 实际产出测量的分析代码版本：由调用方按服务 /health 填入，缺省 null 表示未知 */
+      analyzedBy: analysis.analyzedBy || null,
     },
     file: analysis.file,
     durationSec,
@@ -331,6 +334,22 @@ function segmentStats(values, sigma) {
 }
 
 /**
+ * 段是否被观测窗口截断：贴住 coverage 两端说明「观测到时仍在继续」，不是「段就这么长」。
+ * 只做标注，不改变显著性判定——截断不会让已有的 n 个窗变得更有信息量。
+ */
+function censoringOf(segment, times, step) {
+  if (!times.length) return null;
+  const first = times[0];
+  const last = times[times.length - 1] + step;
+  const left = Math.abs(segment.start - first) < 1e-6;
+  const right = Math.abs(segment.end - last) < 1e-6;
+  if (left && right) return 'both';
+  if (left) return 'start';
+  if (right) return 'end';
+  return null;
+}
+
+/**
  * 滞回状态机：进入阈值 = 2σ（窗级噪声底），退出阈值取一半；少于最短持续的段丢弃。
  *
  * state 不再单独决定“要不要出段”，而是由段本身导出：
@@ -384,6 +403,7 @@ function segmentsFromDelta(times, delta, step) {
         mean: round(stats.mean, 2),
         mde: round(stats.mde, 3),
         confidence: stats.confidence,
+        censored: censoringOf(segment, times, step),
       };
     });
 
@@ -613,10 +633,12 @@ export function compareArtifacts(a, b) {
     parents: { a: { hash: a.hash, file: a.file, artifact: a.version }, b: { hash: b.hash, file: b.file, artifact: b.version } },
     acceptance: {
       handoverCount: 'absolute representation; decidable and high-confidence crossings only',
+      handoverScope: 'per construct and per representation; counts are never summed across physical quantities',
       selfCompare: 'must be 0 handovers',
       percentileRole: 'informational, not counted',
       stateGating: 'no-difference emits nothing; undetermined still emits low-confidence segments',
       segmentResolution: 'segment MDE = 2σ/√n (σ from window-level first differences)',
+      censoring: 'segments touching the coverage edges are marked censored; this never changes their significance',
       disagreementGating: 'both representations need overlapping high-confidence segments with opposite leaders',
     },
     warnings: [...(a.warnings || []).map((item) => `a: ${item}`), ...(b.warnings || []).map((item) => `b: ${item}`)],

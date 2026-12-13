@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.5.3**
+> 当前版本：**0.5.4**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -34,7 +34,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.5.3）
+├─ VERSION                  # 仓库版本（0.5.4）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -209,11 +209,12 @@ node setup.mjs
 - **三档状态**：`difference`（有 high 段）/ `undetermined`（有段但不是 high，或 effect 落在 0.5–1 倍窗级 MDE 之间）/ `no-difference`（effect < 0.5×窗级 MDE，真的未检出）/ `not-applicable`。`no-difference` 才什么都不输出；`undetermined` 照样输出低置信段，只保留 `lean` 兜底。所以“测不出”不会被写成“无差异”。
 - **不可判出口**：交叉时刻不确定度 = 窗级带宽/斜率，上限为最短持续（10 s）；超过上限的交叉标 `decidable=false`，`uncertainSec` 保留真实值（会大于上限），不再假装修剪到边界内。交接点取“下一段开始前最后一次变号”，变号可能落在前一段内部，只搜两段空隙会漏。
 - **归因**：按区间统计电平/动态范围，阈值优先用该区间的 MDE，缺序列时才回落到容差表的 1 dB / 1.5 dB；词表封闭为「电平或 EQ 偏移 / 动态处理 / 编码或采样差异 / 未归因」，默认未归因。
-- **版本三轴**：每个构念单独哈希再取 Merkle 根（`construct`），哈希只覆盖语义字段（`id/unit/series/formula`），`knownFailure` 等文档字段不参与；实现版本（`impl`）、容差 rev + 哈希另记；输出自带内容寻址 `id` 与输入父指针 `parents`。
-- **验收口径**：`acceptance` 写明规则；`handovers` 逐构念给 `count / undecidable / lowConfidence / times`——`count` 只数绝对量表示中“可判且两侧段都是 high”的交叉，`undecidable` 是斜率不够，`lowConfidence` 是证据不够（时间照给，只是不计入换手总数）；百分位只作参考（`authoritative: false`），自比较必须 0 换手。
+- **版本三轴**：每个构念单独哈希再取 Merkle 根（`construct`），哈希只覆盖语义字段（`id/unit/series/formula`），`knownFailure` 等文档字段不参与；`impl` 只记关系层（compare-core）实现版本，`analyzedBy` 记实际产出测量的分析服务版本（取运行时 `/health`，不是在磁盘上的文件版本），两者分开才不会把旧进程算出的数据盖上新戳；容差 rev + 哈希另记；输出自带内容寻址 `id` 与输入父指针 `parents`。
+- **验收口径**：`acceptance` 写明规则；`handovers` 逐构念给 `count / undecidable / lowConfidence / times`——`count` 只数绝对量表示中“可判且两侧段都是 high”的交叉，`undecidable` 是斜率不够，`lowConfidence` 是证据不够（时间照给，只是不计入换手总数）；百分位只作参考（`authoritative: false`），自比较必须 0 换手。换手数按构念与表示分别计，**不跨物理量相加**：质心的 1 次和响度的 2 次不是同一个量。
+- **边界截断**：段贴住 coverage 两端时标 `censored: start / end / both`——那是“观测到时仍在继续”，不是“段就这么长”。标注不改变显著性，也不会因为短而降级：截断不会让已有的 n 个窗变得更有信息量。
 - **段级分歧**：两条表示在同一时间段重叠、leader 相反、且两段都是 high，才算分歧；逐点比对会把单窗越界当分歧，是噪声来源。
 - **计划中的构念**：`PLANNED_CONSTRUCTS` 只登记定义与失效场景、不进构念根。`timbre.attack_rise_ms` 在全混音上测的是鼓的瞬态而不是演奏法（失效方向固定：有打击乐就显得更“硬”），须走 HPSS 谐波分量或按轨测；`space.reverb_decay_slope` 先被有损编码砍掉混响尾巴，128 kbps 以下基本测的是编码器，需限定无损或把码率写成协变量。
-- **自检**：`node scripts/compare-selftest.mjs` 用合成曲线验证自比较 0 事件、交叉与分段一致、近行平交叉标不可判、段级 MDE、亚阈值偏移判 `undetermined` 而不是“无差异”、单窗尖峰不成段、段级分歧、full/compact 入口一致、区间 MDE 归因、版本哈希、产物不含情感字段。
+- **自检**：`node scripts/compare-selftest.mjs` 用合成曲线验证自比较 0 事件（逐构念/逐表示）、交叉与分段一致、近行平交叉标不可判、段级 MDE、亚阈值偏移判 `undetermined` 而不是“无差异”、单窗尖峰不成段、段级分歧、边界截断只标注、`impl`/`analyzedBy` 分离、full/compact 入口一致、区间 MDE 归因、版本哈希、产物不含情感字段。
 
 `analyze_music` 支持 `file_path`、可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`（`auto` / `mix` / `original`）、`image`（默认 false）。`detail` 默认 `minimal`：只回文件时长、调性、BPM、音色标签、主乐器、人声概要、情感四维与标签（约 1 KB，几百 token）；`compact` 才带逐窗时间线、乐器时间线与频谱曲线，`full` 返回完整字段。传 `image: true` 会额外返回一张 1000×500 的频谱图（JPEG，约 200 KB），比逐窗 JSON 便宜得多；没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标；清唱会自动改用原音频并跳过乐器结论。
 
@@ -375,7 +376,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.5.3","ffmpeg":true}
+{"ok":true,"version":"0.5.4","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -416,7 +417,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.5.3","ffmpeg":true}
+{"ok":true,"version":"0.5.4","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -734,17 +735,17 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.5.3**，见根目录 `VERSION`。
+当前仓库版本 **0.5.4**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.5.3
-- `integrations/server/package.json`：0.5.3
-- `integrations/asr`：0.5.3
-- Koishi / Discord / Telegram / WeChat 适配器：0.5.3
-- Mirai 插件描述：0.5.3
-- `integrations/deepseek-harness`：0.5.3
-- `integrations/workbuddy`：0.5.3
-- `trae-plugin`：0.5.3
-- `manifest.json` / `AGENTS.md`：0.5.3
+- `package.json`（分析内核）：0.5.4
+- `integrations/server/package.json`：0.5.4
+- `integrations/asr`：0.5.4
+- Koishi / Discord / Telegram / WeChat 适配器：0.5.4
+- Mirai 插件描述：0.5.4
+- `integrations/deepseek-harness`：0.5.4
+- `integrations/workbuddy`：0.5.4
+- `trae-plugin`：0.5.4
+- `manifest.json` / `AGENTS.md`：0.5.4
 
 ## 已知限制
 
