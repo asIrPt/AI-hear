@@ -1,6 +1,6 @@
 {
   "name": "ai-hear-wechat",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "type": "module",
   "description": "Wechaty 微信音乐分析适配器",
