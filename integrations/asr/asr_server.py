@@ -375,6 +375,8 @@ def separate_stems(input_wav: str, work_dir: str, model_name: str = None):
         out_dir,
         "--device",
         device,
+        "--shifts",
+        "0",
         input_wav,
     ]
     print(f"[asr] demucs stems: {' '.join(command)}", file=sys.stderr)

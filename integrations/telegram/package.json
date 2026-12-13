@@ -1,6 +1,6 @@
 {
   "name": "ai-hear-telegram",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "private": true,
   "type": "module",
   "description": "Telegram grammY 音乐分析适配器",
