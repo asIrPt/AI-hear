@@ -215,6 +215,7 @@ node setup.mjs
 - **段级分歧**：两条表示在同一时间段重叠、leader 相反、且两段都是 high，才算分歧；逐点比对会把单窗越界当分歧，是噪声来源。
 - **计划中的构念**：`PLANNED_CONSTRUCTS` 只登记定义与失效场景、不进构念根。`timbre.attack_rise_ms` 在全混音上测的是鼓的瞬态而不是演奏法（失效方向固定：有打击乐就显得更“硬”），须走 HPSS 谐波分量或按轨测；`space.reverb_decay_slope` 先被有损编码砍掉混响尾巴，128 kbps 以下基本测的是编码器，需限定无损或把码率写成协变量。
 - **自检**：`node scripts/compare-selftest.mjs` 用合成曲线验证自比较 0 事件（逐构念/逐表示）、交叉与分段一致、近行平交叉标不可判、段级 MDE、亚阈值偏移判 `undetermined` 而不是“无差异”、单窗尖峰不成段、段级分歧、边界截断只标注、`impl`/`analyzedBy` 分离、full/compact 入口一致、区间 MDE 归因、版本哈希、产物不含情感字段。
+- **真实曲目夹具**：`node scripts/compare-fixture.mjs --a <A> --b <B>` 走 `analyze-core` + `compare-core`，不经过 8787。默认断言质心绝对表示上存在一个 `decidable` 交接、时间落在 104 ± 10、方向 `b→a`、incoming 段 `censored: end`、且 `mean/mde ≥ 1.5`。断言的是结构量（时间、方向、截断、效应比），不是 `high/low` 标签或换手总数——分类留给消费方按用途选（严格用 high，看趋势用 decidable）。
 
 `analyze_music` 支持 `file_path`、可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`（`auto` / `mix` / `original`）、`image`（默认 false）。`detail` 默认 `minimal`：只回文件时长、调性、BPM、音色标签、主乐器、人声概要、情感四维与标签（约 1 KB，几百 token）；`compact` 才带逐窗时间线、乐器时间线与频谱曲线，`full` 返回完整字段。传 `image: true` 会额外返回一张 1000×500 的频谱图（JPEG，约 200 KB），比逐窗 JSON 便宜得多；没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标；清唱会自动改用原音频并跳过乐器结论。
 
