@@ -11,6 +11,7 @@
 |---|---|
 | `analyze_music` | 分析单个文件：调性、旋律、和声、节奏、音色、乐器，可选人声分析与歌词对齐；`image: true` 额外返回频谱图 |
 | `query_analysis` | 按秒取指定时间段的窗口、乐器、曲线与歌词；首次分析后缓存，后续查询不再重算 |
+| `compare_tracks` | 比较两首曲子的测量量：谁在哪个时段占优、何时交接，带版本与 MDE，不产情感标签 |
 | `music_analyzer_health` | 返回分析服务版本与 ffmpeg 是否可用 |
 | `music_analyzer_start` | 按端口拉起分析服务（默认 8787） |
 

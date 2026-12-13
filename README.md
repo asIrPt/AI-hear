@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.4.6**
+> 当前版本：**0.5.0**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -34,7 +34,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.4.6）
+├─ VERSION                  # 仓库版本（0.5.0）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -195,6 +195,19 @@ node setup.mjs
 - `mcp__ai-hear__music_analyzer_health`
 - `mcp__ai-hear__music_analyzer_start`
 - `mcp__ai-hear__query_analysis`
+- `mcp__ai-hear__compare_tracks`
+
+### 关系层（compare）
+
+`compare_tracks` 比较两首曲子的测量量，只回答“谁在哪个时段占优、何时交接”，不产出情感标签，也不吃 `analyze` 的情感/乐器/歌词字段。实现见 `integrations/server/compare-core.mjs`。
+
+- **输入是测量产物**：`buildArtifact` 只挑物理量与比值（`spectral.centroid_hz` Hz、`spectral.high_ratio` 0–1、`loudness.rms_db` dBFS），产物按内容哈希寻址，不含主观评分。
+- **两条表示**：绝对值回答“谁更亮/更响”，轨内百分位回答“形状是否不同”；两者不一致的区间会单独列出。
+- **噪声底与滞回**：阈值由差值序列的一阶差分推稳健 σ（去掉趋势），进入阈值 2σ、退出阈值 1σ；交叉时刻带 `uncertainSec = 带宽/斜率`，夹在 1–3 个窗。
+- **归因**：词表封闭为「电平或 EQ 偏移 / 动态处理 / 编码或采样差异 / 未归因」，默认未归因；增益阈值 1 dB、动态范围阈值 1.5 dB，属于容差表 `TOLERANCE.rev`。
+- **版本三轴**：`construct`（构念清单哈希）、`impl`（代码版本）、`tolerance`（容差 rev）随结果返回；输入哈希一并记录。
+- **空结果**：没有超过噪声底的差异时返回 `empty: true`，并给出每个构念的最小可检出效应 `mde`，避免把“测不出”读成“没有差异”。
+- **自检**：`node scripts/compare-selftest.mjs` 用合成曲线验证自比较必须 0 事件、已知交叉、增益偏移不产生形状差、归因词表封闭、产物不含情感字段。
 
 `analyze_music` 支持 `file_path`、可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`（`auto` / `mix` / `original`）、`image`（默认 false）。`detail` 默认 `minimal`：只回文件时长、调性、BPM、音色标签、主乐器、人声概要、情感四维与标签（约 1 KB，几百 token）；`compact` 才带逐窗时间线、乐器时间线与频谱曲线，`full` 返回完整字段。传 `image: true` 会额外返回一张 1000×500 的频谱图（JPEG，约 200 KB），比逐窗 JSON 便宜得多；没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标；清唱会自动改用原音频并跳过乐器结论。
 
@@ -356,7 +369,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.4.6","ffmpeg":true}
+{"ok":true,"version":"0.5.0","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -397,7 +410,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.4.6","ffmpeg":true}
+{"ok":true,"version":"0.5.0","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -715,17 +728,17 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.4.6**，见根目录 `VERSION`。
+当前仓库版本 **0.5.0**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.4.6
-- `integrations/server/package.json`：0.4.6
-- `integrations/asr`：0.4.6
-- Koishi / Discord / Telegram / WeChat 适配器：0.4.6
-- Mirai 插件描述：0.4.6
-- `integrations/deepseek-harness`：0.4.6
-- `integrations/workbuddy`：0.4.6
-- `trae-plugin`：0.4.6
-- `manifest.json` / `AGENTS.md`：0.4.6
+- `package.json`（分析内核）：0.5.0
+- `integrations/server/package.json`：0.5.0
+- `integrations/asr`：0.5.0
+- Koishi / Discord / Telegram / WeChat 适配器：0.5.0
+- Mirai 插件描述：0.5.0
+- `integrations/deepseek-harness`：0.5.0
+- `integrations/workbuddy`：0.5.0
+- `trae-plugin`：0.5.0
+- `manifest.json` / `AGENTS.md`：0.5.0
 
 ## 已知限制
 

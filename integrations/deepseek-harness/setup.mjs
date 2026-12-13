@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.join(HERE, 'server.mjs').replace(/\\/g, '/');
-const VERSION = '0.4.6';
+const VERSION = '0.5.0';
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -141,6 +141,7 @@ try {
       'mcp__ai-hear__music_analyzer_health',
       'mcp__ai-hear__music_analyzer_start',
       'mcp__ai-hear__query_analysis',
+      'mcp__ai-hear__compare_tracks',
     ],
   });
 } catch (err) {

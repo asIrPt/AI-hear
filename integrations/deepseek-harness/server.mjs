@@ -16,13 +16,14 @@ import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { buildArtifact, compareArtifacts } from '../server/compare-core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.4.6';
+const VERSION = '0.5.0';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -390,6 +391,30 @@ server.registerTool(
       }
       if (wanted.includes('emotion')) out.emotion = analysis.emotion;
       return textResult(JSON.stringify(out));
+    } catch (err) {
+      return errorResult(err && err.message ? err.message : String(err));
+    }
+  },
+);
+
+server.registerTool(
+  'compare_tracks',
+  {
+    title: '跨曲关系比较',
+    description:
+      '比较两首曲子的测量量，输出“谁在哪个时段占优、何时交接”，不产出情感标签与分数。每个构念给绝对量与轨内百分位两条表示；两者不一致的区间会尝试归因（电平或 EQ 偏移/动态处理/编码或采样差异/未归因）。结果带构念、实现与容差版本，空结果会给出最小可检出效应 MDE。',
+    inputSchema: {
+      file_a: z.string().describe('第一个音频/视频文件的绝对路径'),
+      file_b: z.string().describe('第二个音频/视频文件的绝对路径'),
+      endpoint: z.string().optional().describe('可选，分析服务地址'),
+    },
+  },
+  async ({ file_a, file_b, endpoint }) => {
+    try {
+      const first = await loadAnalysis(file_a, endpoint, false, false);
+      const second = await loadAnalysis(file_b, endpoint, false, false);
+      const result = compareArtifacts(buildArtifact(first), buildArtifact(second));
+      return textResult(JSON.stringify(result));
     } catch (err) {
       return errorResult(err && err.message ? err.message : String(err));
     }

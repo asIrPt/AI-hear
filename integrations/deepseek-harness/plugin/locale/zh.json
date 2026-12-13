@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "AI Hear 音乐分析",
-    "description": "注册本机 ai-hear MCP 服务器：让智能体分析音频/视频的调性、旋律、和声、节奏、音色、乐器、人声与歌词对齐，并可生成频谱图、按秒查询细节。工具：analyze_music、query_analysis、music_analyzer_health、music_analyzer_start。",
+    "description": "注册本机 ai-hear MCP 服务器：让智能体分析音频/视频的调性、旋律、和声、节奏、音色、乐器、人声与歌词对齐，并可生成频谱图、按秒查询细节。工具：analyze_music、query_analysis、compare_tracks、music_analyzer_health、music_analyzer_start。",
     "detail": "docs/DETAIL.md"
   }
 }
