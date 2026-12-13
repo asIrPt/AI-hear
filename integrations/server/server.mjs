@@ -24,7 +24,7 @@ import { analyzeBuffer, buildSummary, buildCompactSummary, hasFfmpeg } from './a
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.4.1';
+const VERSION = '0.4.2';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 

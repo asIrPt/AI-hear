@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.4.1**
+> 当前版本：**0.4.2**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -17,7 +17,7 @@
 - **旋律走向**：音高轮廓、级进/跳进比例、音程分布、音符密度
 - **和声走向**：和弦识别、罗马数字进行（如 `I → V → vi → IV`）、调内/变化音比例
 - **节奏与力度**：BPM、起音密度、节奏规整度、渐强/渐弱
-- **情感推断**：愉悦度、唤醒度、紧张度、温暖度，以及欢快明亮/温柔抒情/忧郁感伤等倾向
+- **情感推断**：愉悦度、唤醒度、紧张度、温暖度，以及欢快明亮/温柔抒情/忧郁感伤等倾向；头名与次名差距小于 8 分时会在摘要里标明“接近”
 - **歌词对齐**：解析 LRC，逐句对齐旋律、和弦、响度
 - **格式支持**：WAV、SILK（QQ/微信语音）内置解码；MP3/OGG/FLAC/M4A/AMR 等音频和 MP4/MOV/MKV/WEBM 等视频容器通过 ffmpeg 解码（视频自动抽音轨）
 
@@ -34,7 +34,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.4.1）
+├─ VERSION                  # 仓库版本（0.4.2）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -353,7 +353,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.4.1","ffmpeg":true}
+{"ok":true,"version":"0.4.2","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -394,7 +394,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.4.1","ffmpeg":true}
+{"ok":true,"version":"0.4.2","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -712,17 +712,17 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.4.1**，见根目录 `VERSION`。
+当前仓库版本 **0.4.2**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.4.1
-- `integrations/server/package.json`：0.4.1
-- `integrations/asr`：0.4.1
-- Koishi / Discord / Telegram / WeChat 适配器：0.4.1
-- Mirai 插件描述：0.4.1
-- `integrations/deepseek-harness`：0.4.1
-- `integrations/workbuddy`：0.4.1
-- `trae-plugin`：0.4.1
-- `manifest.json` / `AGENTS.md`：0.4.1
+- `package.json`（分析内核）：0.4.2
+- `integrations/server/package.json`：0.4.2
+- `integrations/asr`：0.4.2
+- Koishi / Discord / Telegram / WeChat 适配器：0.4.2
+- Mirai 插件描述：0.4.2
+- `integrations/deepseek-harness`：0.4.2
+- `integrations/workbuddy`：0.4.2
+- `trae-plugin`：0.4.2
+- `manifest.json` / `AGENTS.md`：0.4.2
 
 ## 已知限制
 

@@ -376,8 +376,14 @@ function detectPitch(frame, options, state) {
 function computeTimbreScores(centroid, flatness, harmonicRatio, hasHarmonics) {
   // 亮度：以 100Hz~8kHz 为对数标尺
   const brightness = clamp01(Math.log2(Math.max(centroid, 50) / 100) / Math.log2(8000 / 100)) * 100;
-  // 噪声感：频谱平坦度 0~0.2 映射到 0~100
-  const noise = clamp01(flatness / 0.2) * 100;
+  // 噪声感：频谱平坦度按对数标尺 1e-4~2e-2 映射到 0~100（实测多在 1e-4~1e-3，线性标尺会一直贴近 0）
+  const NOISE_FLOOR = 1e-4;
+  const NOISE_CEIL = 0.02;
+  const noise =
+    clamp01(
+      (Math.log10(Math.max(flatness, NOISE_FLOOR)) - Math.log10(NOISE_FLOOR)) /
+        (Math.log10(NOISE_CEIL) - Math.log10(NOISE_FLOOR)),
+    ) * 100;
   // 谐波性：谐波能量占比
   const harmonicity = hasHarmonics ? clamp01(harmonicRatio) * 100 : null;
   return { brightness, noise, harmonicity };
@@ -1273,11 +1279,43 @@ function buildDynamics(frames) {
 }
 
 /**
+ * 织体连贯度：主乐器（总时长占比最高）最长的一次连续演奏 / 全程时长。
+ * 换器越少，听感越连贯；纯音乐靠它区分“一贯弦乐”和“每 10 秒换一种音色”。
+ */
+function estimateTextureCoherence(instrumentTimeline, duration) {
+  if (!Array.isArray(instrumentTimeline) || !instrumentTimeline.length || !(duration > 0)) return null;
+  const totals = new Map();
+  for (const segment of instrumentTimeline) {
+    if (!segment || !segment.primary) continue;
+    totals.set(segment.primary, (totals.get(segment.primary) || 0) + Math.max(0, segment.end - segment.start));
+  }
+  const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1]);
+  if (!ranked.length) return null;
+  const primary = ranked[0][0];
+  let longestRun = 0;
+  for (const segment of instrumentTimeline) {
+    if (!segment || segment.primary !== primary) continue;
+    longestRun = Math.max(longestRun, Math.max(0, segment.end - segment.start));
+  }
+  return clamp01(longestRun / duration);
+}
+
+/**
  * 情感推断：把调式、和声、节奏、音色、力度映射为
  * 愉悦度 / 唤醒度 / 紧张度 / 温暖度 四个维度，并给出倾向标签。
  * 属于启发式估计，不代表听者的真实感受。
  */
-function buildEmotion({ key, timbre, melody, harmony, rhythm, dynamics, loudness }) {
+function buildEmotion({
+  key,
+  timbre,
+  melody,
+  harmony,
+  rhythm,
+  dynamics,
+  loudness,
+  instrumentTimeline,
+  duration,
+}) {
   const brightness = timbre.scores.brightness == null ? 45 : timbre.scores.brightness;
   const noise = timbre.scores.noise == null ? 10 : timbre.scores.noise;
   const harmonicity = timbre.scores.harmonicity == null ? 55 : timbre.scores.harmonicity;
@@ -1297,6 +1335,7 @@ function buildEmotion({ key, timbre, melody, harmony, rhythm, dynamics, loudness
   const leapRatio = melody.intervals.leapRatio;
   const direction = melody.contour.direction;
   const pitchRange = melody.range ? melody.range.semitones : 0;
+  const coherence = estimateTextureCoherence(instrumentTimeline, duration);
 
   let valence = 50;
   if (key) valence += key.mode === 'major' ? 15 : -13;
@@ -1304,7 +1343,10 @@ function buildEmotion({ key, timbre, melody, harmony, rhythm, dynamics, loudness
   valence += (brightness - 40) * 0.16;
   valence -= chromaticRatio * 55;
   valence += Math.max(-1, Math.min(1, (bpm - 95) / 45)) * 4;
-  valence += direction === '上行' ? 4 : direction === '下行' ? -4 : 0;
+  // 旋律方向只是弱线索，且“上行/下行”是二值的，权重要小，避免盖过亮度等连续特征
+  valence += direction === '上行' ? 1 : direction === '下行' ? -1 : 0;
+  // 织体连贯度：主乐器换得少更正向
+  if (coherence != null) valence += (coherence - 0.5) * 8;
 
   let arousal = 25;
   arousal += clamp01((bpm - 65) / 80) * 30;
@@ -1319,16 +1361,18 @@ function buildEmotion({ key, timbre, melody, harmony, rhythm, dynamics, loudness
   tension += clamp01(nonDiatonic) * 18;
   tension += clamp01((changeRate - 3) / 18) * 12;
   tension += clamp01(variability / 12) * 10;
-  tension += minorRatio * 10;
   tension += clamp01(leapRatio / 0.5) * 8;
   tension += clamp01(noise / 60) * 6;
+  // 小调占比只在 valence 里计一次，避免同一量在 tension 上反向抵消
 
   let warmth = 26;
-  warmth += (100 - brightness) * 0.3;
+  // 听感义的“暖”偏向明亮、通透、连绵，而不是频谱工程义的高频衰减
+  warmth += brightness * 0.3;
   warmth += (100 - noise) * 0.1;
   warmth += harmonicity * 0.16;
   warmth += (100 - clamp01((bpm - 60) / 90) * 100) * 0.07;
   warmth += majorRatio * 6;
+  if (coherence != null) warmth += coherence * 6;
 
   valence = Math.round(clamp01(valence / 100) * 100);
   arousal = Math.round(clamp01(arousal / 100) * 100);
@@ -1337,7 +1381,7 @@ function buildEmotion({ key, timbre, melody, harmony, rhythm, dynamics, loudness
 
   const archetypes = [
     { name: '欢快明亮', score: valence * 0.55 + arousal * 0.35 - tension * 0.15 },
-    { name: '温柔抒情', score: valence * 0.22 + warmth * 0.48 + (100 - arousal) * 0.28 - tension * 0.08 },
+    { name: '温柔抒情', score: valence * 0.3 + warmth * 0.42 + (100 - arousal) * 0.28 - tension * 0.08 },
     { name: '忧郁感伤', score: (100 - valence) * 0.7 + (100 - arousal) * 0.22 + tension * 0.08 },
     { name: '紧张激烈', score: tension * 0.5 + arousal * 0.38 + (100 - valence) * 0.12 },
     { name: '平静安宁', score: (100 - arousal) * 0.55 + (100 - tension) * 0.25 + warmth * 0.1 },
@@ -1348,7 +1392,11 @@ function buildEmotion({ key, timbre, melody, harmony, rhythm, dynamics, loudness
     .sort((a, b) => b.score - a.score)
     .slice(0, 3);
 
+  // 头名与次名的差距太小时给出不确定性，避免只报一个 primary 掩盖摇摆地带
+  const margin = labels.length > 1 ? labels[0].score - labels[1].score : 100;
+
   const parts = [`整体听感偏向「${labels[0].name}」`];
+  if (margin < 8 && labels[1]) parts.push(`与「${labels[1].name}」接近（相差 ${margin} 分）`);
   if (key) parts.push(key.name);
   if (rhythm.bpm) parts.push(`${rhythm.tempoLabel}，约 ${Math.round(rhythm.bpm)} BPM`);
   if (timbre.labels && timbre.labels.brightness) parts.push(`音色${timbre.labels.brightness}`);
@@ -1367,6 +1415,8 @@ function buildEmotion({ key, timbre, melody, harmony, rhythm, dynamics, loudness
     dimensions: { valence, arousal, tension, warmth },
     labels,
     primary: labels[0].name,
+    runnerUp: labels[1] ? { name: labels[1].name, score: labels[1].score } : null,
+    margin,
     summary: `${parts.join('，')}。`,
   };
 }
@@ -2261,9 +2311,19 @@ export function analyzeChannelData(channelData, sampleRate, userOptions = {}) {
   const harmony = buildHarmony(frames, key, options, sampleRate, hop, duration);
   const rhythm = buildRhythm(frames, sampleRate, hop, duration);
   const dynamics = buildDynamics(frames);
-  const emotion = buildEmotion({ key, timbre, melody, harmony, rhythm, dynamics, loudness });
   const instruments = estimateInstruments({ timbre, pitch, melody, frames });
   const instrumentTimeline = buildInstrumentTimeline({ frames, melody, duration }, options);
+  const emotion = buildEmotion({
+    key,
+    timbre,
+    melody,
+    harmony,
+    rhythm,
+    dynamics,
+    loudness,
+    instrumentTimeline,
+    duration,
+  });
   const spectralCurve = buildSpectralCurve(frames, sampleRate, hop, duration, options);
 
   return {
