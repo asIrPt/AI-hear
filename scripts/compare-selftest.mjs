@@ -58,7 +58,12 @@ const crossingChain = (segments, crossings) => {
     JSON.stringify(result.handovers),
   );
   check('self-compare flagged', result.sameInput === true);
-  check('output has content id', typeof result.id === 'string' && result.id.startsWith('cmp_'), result.id);
+  check('output has a finding id', typeof result.findingId === 'string' && result.findingId.startsWith('find_'), result.findingId);
+  check(
+    'output has a comparison id',
+    typeof result.comparisonId === 'string' && result.comparisonId.startsWith('cmp_') && result.comparisonId !== result.findingId,
+    result.comparisonId,
+  );
   check('output has parent hashes', result.parents.a.contentHash === a.contentHash && result.parents.b.contentHash === a.contentHash);
 }
 
@@ -443,8 +448,30 @@ const crossingChain = (segments, crossings) => {
   check('contentHash is not the old whole-artifact hash', !Object.prototype.hasOwnProperty.call(same, 'hash'));
   const changed = buildArtifact(makeAnalysis({ file: 'a', values: ramp.map((value) => value + 1) }));
   check('contentHash changes with the measurement', same.contentHash !== changed.contentHash);
-  const compareIds = [compareArtifacts(same, stamped).id, compareArtifacts(renamed, stamped).id];
-  check('comparison id ignores provenance', compareIds[0] === compareIds[1], compareIds.join(' vs '));
+  const compareIds = [compareArtifacts(same, stamped), compareArtifacts(renamed, stamped)];
+  check(
+    'comparison id ignores provenance',
+    compareIds[0].comparisonId === compareIds[1].comparisonId,
+    `${compareIds[0].comparisonId} vs ${compareIds[1].comparisonId}`,
+  );
+  check('finding id ignores provenance', compareIds[0].findingId === compareIds[1].findingId);
+}
+
+// 23. 两个 id 分工：结论相同但两侧不同时，findingId 不变、comparisonId 变
+{
+  const a = buildArtifact(makeAnalysis({ file: 'a', values: ramp }));
+  const b = buildArtifact(makeAnalysis({ file: 'b', values: flat }));
+  // b 侧整体平移一个远小于显示精度的量：结论（分段/交接/中位差）逐字节不变，contentHash 变
+  const nudged = buildArtifact(makeAnalysis({ file: 'b', values: flat.map((value) => value + 0.0001) }));
+  const first = compareArtifacts(a, b);
+  const second = compareArtifacts(a, nudged);
+  check('contentHash differs for the nudged input', b.contentHash !== nudged.contentHash);
+  check('same conclusion keeps the finding id', first.findingId === second.findingId, `${first.findingId} vs ${second.findingId}`);
+  check(
+    'different inputs get different comparison ids',
+    first.comparisonId !== second.comparisonId,
+    `${first.comparisonId} vs ${second.comparisonId}`,
+  );
 }
 
 console.log(failed === 0 ? '\nall compare selftests passed' : `\n${failed} check(s) failed`);

@@ -14,7 +14,7 @@
  */
 import { createHash } from 'node:crypto';
 
-export const VERSION = '0.5.7';
+export const VERSION = '0.5.8';
 
 /** 容差表：所有数字都必须有出处；改这里必须升 rev，容差哈希随结果输出。 */
 export const TOLERANCE = Object.freeze({
@@ -643,8 +643,16 @@ export function compareArtifacts(a, b) {
 
   // 结果 id 只由结论决定：实现版本、文件名、验收文案变动都不改 id，
   // 否则同一个结论每升一次版本就换一个引用。
-  const findings = { coverage, stepSec: step, sameInput, metrics, handovers, disagreements };
-  payload.id = `cmp_${sha256(canonical(findings)).slice(0, 16)}`;
+  // 两个 id，各管一件事：
+  //   findingId    = 结论本身（coverage / sameInput / metrics / handovers / disagreements），
+  //                  用来回答“同一个结论出现过几次”，与谁跟谁比无关；
+  //   comparisonId = 这一次比较（结论 + 两侧 contentHash + stepSec），才是可引用的对象。
+  // 版本、文件名、验收文案都不进任何一个 id。
+  const findings = { coverage, sameInput, metrics, handovers, disagreements };
+  payload.findingId = `find_${sha256(canonical(findings)).slice(0, 16)}`;
+  payload.comparisonId = `cmp_${sha256(
+    canonical({ findings, a: a.contentHash || null, b: b.contentHash || null, stepSec: step }),
+  ).slice(0, 16)}`;
   return payload;
 }
 
