@@ -14,7 +14,7 @@
  */
 import { createHash } from 'node:crypto';
 
-export const VERSION = '0.5.5';
+export const VERSION = '0.5.6';
 
 /** 容差表：所有数字都必须有出处；改这里必须升 rev，容差哈希随结果输出。 */
 export const TOLERANCE = Object.freeze({
@@ -158,40 +158,6 @@ function noiseFloor(values) {
   return robustSigma(diffs) / Math.SQRT2;
 }
 
-/**
- * 全量分析没有 compact 的 windows 投影，但保留了逐帧 rms。
- * 按与 windows[i].db 相同的定义重建：窗长取 analyze-core 的 COMPACT_WINDOW_SEC 默认值，
- * 窗内先平均幅度再取 20log10（不是逐帧能量平均），保证同一份音频走 full 或 compact
- * 入口得到同一条响度序列。
- */
-const RMS_WINDOW_SEC = 10;
-
-function rmsSeriesFromFrames(frames, duration) {
-  const output = [];
-  const step = RMS_WINDOW_SEC;
-  if (!Array.isArray(frames) || !frames.length) return output;
-  const last = frames[frames.length - 1];
-  const total = duration > 0 ? duration : last && last.time ? last.time + step : 0;
-  if (!(total > 0)) return output;
-  let index = 0;
-  for (let start = 0; start < total - 1e-6; start += step) {
-    const end = Math.min(total, start + step);
-    let sum = 0;
-    let count = 0;
-    while (index < frames.length && frames[index].time < end) {
-      const frame = frames[index];
-      if (frame.time >= start && Number.isFinite(frame.rms) && frame.rms > 1e-6) {
-        sum += frame.rms;
-        count += 1;
-      }
-      index += 1;
-    }
-    if (!count) continue;
-    output.push([Number((start + (end - start) / 2).toFixed(3)), Math.round(20 * Math.log10(sum / count) * 10) / 10]);
-  }
-  return output;
-}
-
 /** 曲线点兼容两种形状：compact 投影是 [t, centroid, high]，full 结果是 {t, centroid, high} */
 function normalizeCurve(points) {
   const centroid = [];
@@ -238,13 +204,9 @@ export function buildArtifact(analysis) {
     series.rms_db = windows.map((item) => [(item.t + item.end) / 2, item.db]);
     sources.rms_db = 'windows';
   } else {
-    const derived = rmsSeriesFromFrames(analysis.frames, analysis.duration ?? analysis.durationSec ?? 0);
-    if (derived.length >= 2) {
-      series.rms_db = derived;
-      sources.rms_db = 'frames';
-    } else {
-      warnings.push('缺少 windows/frames，loudness.rms_db 不可比较');
-    }
+    // 响度序列只认 windows：analyzeBuffer 会带一份，summary 与 compare 共用。
+    // 不再从 frames 另算一套——那会引入第二个定义，同一份音频走不同入口就换了数。
+    warnings.push('缺少 windows，loudness.rms_db 不可比较');
   }
 
   const durationSec = analysis.durationSec ?? analysis.duration ?? null;

@@ -50,7 +50,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.5.5 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.5.6 (+https://github.com/asIrPt/ai-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -1013,6 +1013,9 @@ export async function analyzeBuffer({
       }
     }
 
+    // 逐窗时间线在这里算一次，summary 与关系层共用同一份
+    analysis.windows = buildCompactWindows(analysis, COMPACT_WINDOW_SEC);
+
     return { analysis, alignment, asr: asrResult, lyricsLookup };
   } finally {
     await unlink(inputPath).catch(() => {});
@@ -1291,8 +1294,8 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
   };
 
   const text = buildText(result);
-  // 全量结果也带一份逐窗时间线：关系层（compare）的响度构念靠 windows[].db
-  result.windows = buildCompactWindows(analysis, COMPACT_WINDOW_SEC);
+  // 逐窗时间线复用 analyzeBuffer 算好的那份：两条入口必须同源
+  result.windows = Array.isArray(analysis.windows) ? analysis.windows : buildCompactWindows(analysis, COMPACT_WINDOW_SEC);
   return { text, result };
 }
 
@@ -1474,7 +1477,7 @@ export function buildCompactSummary(
       : null,
   };
 
-  // 逐窗时间线始终带上：关系层的响度构念依赖 windows[].db
-  result.windows = buildCompactWindows(analysis, COMPACT_WINDOW_SEC);
+  // 逐窗时间线始终带上，并复用 analyzeBuffer 算好的那份：关系层的响度构念依赖 windows[].db
+  result.windows = Array.isArray(analysis.windows) ? analysis.windows : buildCompactWindows(analysis, COMPACT_WINDOW_SEC);
   return { text, result };
 }

@@ -277,48 +277,41 @@ const crossingChain = (segments, crossings) => {
   );
 }
 
-// 15. 全量分析与 compact 同一份音频：响度序列必须一致，缺数据要留 warnings
+// 15. 响度序列来源唯一：直接用 analyzeBuffer 给的 windows，不再从 frames 另算一套
 {
   const step = 5;
   const windowSec = 10;
-  const frames = [];
-  for (let t = 0; t < 120; t += 0.5) frames.push({ time: t, rms: 0.1 + 0.05 * Math.sin(t) });
+  const windows = Array.from({ length: 12 }, (_, i) => ({ t: i * windowSec, end: i * windowSec + windowSec, db: -20 + i * 0.1 }));
   const fullShape = {
     file: 'full',
     duration: 120,
     sampleRate: 44100,
     spectralCurve: { windowSec: step, points: ramp.map((value, index) => ({ t: index * step, centroid: value, high: 0.1 })) },
-    frames,
+    windows,
     loudness: { rmsDb: -20, dynamicRangeDb: 8 },
   };
-  const fromFrames = buildArtifact(fullShape);
-  check('full-shape rms derived from frames', fromFrames.series.rms_db && fromFrames.series.rms_db.length === 120 / windowSec, JSON.stringify(Object.keys(fromFrames.series)));
-  check('full-shape rms source recorded', fromFrames.sources.rms_db === 'frames', JSON.stringify(fromFrames.sources));
-  const firstWindow = frames.filter((f) => f.time >= 0 && f.time < windowSec);
-  const expected = Math.round(20 * Math.log10(firstWindow.reduce((s, f) => s + f.rms, 0) / firstWindow.length) * 10) / 10;
-  check('frames-derived rms matches window mean amplitude', Math.abs(fromFrames.series.rms_db[0][1] - expected) < 1e-6, `${fromFrames.series.rms_db[0][1]} vs ${expected}`);
+  const fromFull = buildArtifact(fullShape);
+  check('full-shape rms comes from windows', fromFull.sources.rms_db === 'windows', JSON.stringify(fromFull.sources));
+  check('rms points sit at window centres', fromFull.series.rms_db[0][0] === 5 && fromFull.series.rms_db[1][0] === 15, JSON.stringify(fromFull.series.rms_db.slice(0, 2)));
+  check('rms values pass through unchanged', fromFull.series.rms_db[0][1] === -20, JSON.stringify(fromFull.series.rms_db[0]));
 
   const compactShape = {
     file: 'compact',
     durationSec: 120,
     sampleRate: 44100,
     spectralCurve: { windowSec: step, points: ramp.map((value, index) => [index * step, value, 0.1]) },
-    windows: Array.from({ length: 120 / windowSec }, (_, i) => {
-      const start = i * windowSec;
-      const list = frames.filter((f) => f.time >= start && f.time < start + windowSec);
-      return { t: start, end: start + windowSec, db: Math.round(20 * Math.log10(list.reduce((s, f) => s + f.rms, 0) / list.length) * 10) / 10 };
-    }),
+    windows,
     loudness: { rmsDb: -20, dynamicRangeDb: 8 },
   };
-  const fromWindows = buildArtifact(compactShape);
+  const fromCompact = buildArtifact(compactShape);
   check(
     'full and compact entries agree on rms',
-    JSON.stringify(fromFrames.series.rms_db) === JSON.stringify(fromWindows.series.rms_db),
-    JSON.stringify({ full: fromFrames.series.rms_db.slice(0, 3), compact: fromWindows.series.rms_db.slice(0, 3) }),
+    JSON.stringify(fromFull.series.rms_db) === JSON.stringify(fromCompact.series.rms_db),
+    JSON.stringify({ full: fromFull.series.rms_db.slice(0, 3), compact: fromCompact.series.rms_db.slice(0, 3) }),
   );
 
   const missing = buildArtifact({ file: 'bare', duration: 120, spectralCurve: { windowSec: step, points: ramp.map((v, i) => [i * step, v, 0.1]) } });
-  check('missing windows/frames warns instead of silence', missing.warnings.some((item) => item.includes('loudness.rms_db')), JSON.stringify(missing.warnings));
+  check('missing windows warns instead of recomputing', missing.warnings.some((item) => item.includes('loudness.rms_db')), JSON.stringify(missing.warnings));
   check('missing loudness series is absent', !missing.series.rms_db);
   const missingCompare = compareArtifacts(missing, missing);
   check(
