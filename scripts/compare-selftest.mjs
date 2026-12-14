@@ -54,7 +54,9 @@ const crossingChain = (segments, crossings) => {
   );
   check(
     'self-compare 0 handovers per metric',
-    Object.values(result.handovers).every((item) => item.count === 0 && item.undecidable === 0 && item.lowConfidence === 0),
+    Object.values(result.handovers).every(
+      (item) => item.count === 0 && item.undecidable === 0 && item.lowConfidence === 0 && item.censoredTail === 0,
+    ),
     JSON.stringify(result.handovers),
   );
   check('self-compare flagged', result.sameInput === true);
@@ -472,6 +474,40 @@ const crossingChain = (segments, crossings) => {
     first.comparisonId !== second.comparisonId,
     `${first.comparisonId} vs ${second.comparisonId}`,
   );
+}
+
+// 24. 交接分类：被截断的尾段与真正的弱段分开计数，四个数互斥且加起来等于 times
+{
+  const jitter = (i) => (i % 2 ? 20 : -20);
+  const values = Array.from({ length: 24 }, (_, i) => 350 + (i < 21 ? -150 + jitter(i) : [70, 90, 110][i - 21]));
+  const flatValues = Array.from({ length: 24 }, () => 350);
+  const result = compareArtifacts(
+    buildArtifact(makeAnalysis({ file: 'a', values })),
+    buildArtifact(makeAnalysis({ file: 'b', values: flatValues })),
+  );
+  const absolute = result.metrics['spectral.centroid_hz'].absolute;
+  const hand = result.handovers['spectral.centroid_hz'];
+  const crossing = absolute.crossings[0];
+  check('tail segment is marked censored', absolute.segments.at(-1).censored === 'end', JSON.stringify(absolute.segments.at(-1)));
+  check('tail handover is decidable', crossing && crossing.decidable === true, JSON.stringify(absolute.crossings));
+  check('tail handover names the censored side', crossing && crossing.censoredTail === 'to', JSON.stringify(crossing));
+  check('censored tail is counted separately', hand.censoredTail === 1 && hand.count === 0 && hand.lowConfidence === 0, JSON.stringify(hand));
+  check(
+    'handover categories partition the crossings',
+    hand.times.length === hand.count + hand.censoredTail + hand.lowConfidence + hand.undecidable,
+    JSON.stringify(hand),
+  );
+}
+
+// 25. 单位与出处：百分位表示的单位是百分点，父指针带文件名
+{
+  const a = buildArtifact(makeAnalysis({ file: 'a.mp3', values: ramp }));
+  const b = buildArtifact(makeAnalysis({ file: 'b.mp3', values: flat }));
+  const result = compareArtifacts(a, b);
+  const metric = result.metrics['spectral.centroid_hz'];
+  check('construct keeps its own unit', metric.unit === 'Hz', metric.unit);
+  check('percentile representation uses percentage points', metric.percentile.unit === 'percentage points', JSON.stringify(metric.percentile.unit));
+  check('parents record the file names', result.parents.a.file === 'a.mp3' && result.parents.b.file === 'b.mp3', JSON.stringify([result.parents.a.file, result.parents.b.file]));
 }
 
 console.log(failed === 0 ? '\nall compare selftests passed' : `\n${failed} check(s) failed`);

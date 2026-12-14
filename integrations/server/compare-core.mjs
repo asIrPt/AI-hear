@@ -14,7 +14,7 @@
  */
 import { createHash } from 'node:crypto';
 
-export const VERSION = '0.5.8';
+export const VERSION = '0.5.9';
 
 /** 容差表：所有数字都必须有出处；改这里必须升 rev，容差哈希随结果输出。 */
 export const TOLERANCE = Object.freeze({
@@ -423,6 +423,17 @@ function crossingsFromSegments(times, delta, segments, step, mde, state) {
     const uncertainty = slope > 0 ? mde / slope : Math.max(minDuration, next.start - previous.end + step);
     const decidable = uncertainty <= minDuration + 1e-6;
     const high = state === 'difference' && decidable && previous.confidence === 'high' && next.confidence === 'high';
+    // 交接的低置信若只来自「被观测窗口截断的那一侧」，单独标出来：
+    // 它和「内部 2 窗鼓包」性质不同，不该在同一个 low 标签里混着。
+    const lowFrom = previous.confidence === 'low';
+    const lowTo = next.confidence === 'low';
+    const censoredTail = !decidable
+      ? null
+      : lowTo && !lowFrom && next.censored
+        ? 'to'
+        : lowFrom && !lowTo && previous.censored
+          ? 'from'
+          : null;
     crossings.push({
       time: round(time, 2),
       from: previous.leader,
@@ -430,6 +441,7 @@ function crossingsFromSegments(times, delta, segments, step, mde, state) {
       uncertainSec: round(uncertainty, 2),
       decidable,
       confidence: high ? 'high' : 'low',
+      censoredTail,
     });
   }
   return crossings;
@@ -542,6 +554,8 @@ export function compareArtifacts(a, b) {
       },
       percentile: {
         authoritative: false,
+        // 轨内百分位差被 ×100 成百分点，不是构念的单位（Hz / ratio / dBFS）
+        unit: 'percentage points',
         medianDelta: round(median(deltaPct), 2),
         mde: round(pct.mde, 3),
         effect: round(pct.effect, 3),
@@ -582,17 +596,25 @@ export function compareArtifacts(a, b) {
   }, 0);
 
   // 验收口径：换手次数只数绝对量表示中「可判且高置信」的交叉，百分位只作参考。
-  // undecidable 与 lowConfidence 分开记：前者是斜率不够，后者是证据不够，都不抹掉时间。
+  // 四个数互斥，加起来等于 times.length：
+  //   count        可判、两侧段都是 high
+  //   censoredTail 可判，低置信只来自被观测窗口截断的那一侧（不是证据弱）
+  //   lowConfidence 可判，低置信来自真正的弱段（如内部 2 窗鼓包）
+  //   undecidable  斜率不够，时间给不出
   const handovers = Object.fromEntries(
     Object.entries(metrics).map(([id, item]) => {
       const crossings = item.absolute ? item.absolute.crossings : [];
+      const decided = crossings.filter((entry) => entry.decidable);
+      const high = decided.filter((entry) => entry.confidence === 'high');
+      const tail = decided.filter((entry) => entry.confidence === 'low' && entry.censoredTail);
       return [
         id,
         {
-          count: crossings.filter((item) => item.decidable && item.confidence === 'high').length,
-          undecidable: crossings.filter((item) => !item.decidable).length,
-          lowConfidence: crossings.filter((item) => item.decidable && item.confidence === 'low').length,
-          times: crossings.map((item) => item.time),
+          count: high.length,
+          censoredTail: tail.length,
+          lowConfidence: decided.length - high.length - tail.length,
+          undecidable: crossings.length - decided.length,
+          times: crossings.map((entry) => entry.time),
         },
       ];
     }),

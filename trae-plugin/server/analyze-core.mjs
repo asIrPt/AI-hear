@@ -50,7 +50,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.5.8 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.5.9 (+https://github.com/asIrPt/ai-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -1015,6 +1015,7 @@ export async function analyzeBuffer({
 
     // 逐窗时间线在这里算一次，summary 与关系层共用同一份
     analysis.windows = buildCompactWindows(analysis, COMPACT_WINDOW_SEC);
+    analysis.file = filename;
 
     return { analysis, alignment, asr: asrResult, lyricsLookup };
   } finally {

@@ -49,7 +49,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.5.8 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.5.9 (+https://github.com/asIrPt/ai-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -1015,6 +1015,9 @@ export async function analyzeBuffer({
     // 逐窗时间线在这里算一次，summary 与关系层（compare）共用同一份：
     // 谁都不再各自从 frames 重算，同一份音频只有一个响度序列定义。
     analysis.windows = buildCompactWindows(analysis, COMPACT_WINDOW_SEC);
+
+    // 记下来源文件名：关系层靠它回答“比的是哪个文件”，contentHash 里刻意不放文件名
+    analysis.file = filename;
 
     return { analysis, alignment, asr: asrResult, lyricsLookup };
   } finally {
