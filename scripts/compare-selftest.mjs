@@ -59,7 +59,7 @@ const crossingChain = (segments, crossings) => {
   );
   check('self-compare flagged', result.sameInput === true);
   check('output has content id', typeof result.id === 'string' && result.id.startsWith('cmp_'), result.id);
-  check('output has parent hashes', result.parents.a.hash === a.hash && result.parents.b.hash === a.hash);
+  check('output has parent hashes', result.parents.a.contentHash === a.contentHash && result.parents.b.contentHash === a.contentHash);
 }
 
 // 2. 相同数值、不同文件：空结果 + 三态 no-difference + MDE
@@ -425,6 +425,21 @@ const crossingChain = (segments, crossings) => {
     buildArtifact(makeAnalysis({ file: 'b', values: flat })),
   ).metrics['spectral.centroid_hz'].absolute.segments[0];
   check('segment away from the edges is not censored', inner && inner.censored === null, JSON.stringify(inner));
+}
+
+// 22. contentHash 只认测量内容：改名、换版本不改 id，测量一变就换 id
+{
+  const base = makeAnalysis({ file: 'a', values: ramp });
+  const same = buildArtifact(base);
+  const renamed = buildArtifact({ ...base, file: 'b' });
+  const stamped = buildArtifact({ ...base, analyzedBy: '9.9.9' });
+  check('contentHash ignores the file name', same.contentHash === renamed.contentHash, `${same.contentHash} vs ${renamed.contentHash}`);
+  check('contentHash ignores provenance', same.contentHash === stamped.contentHash, `${same.contentHash} vs ${stamped.contentHash}`);
+  check('contentHash is not the old whole-artifact hash', !Object.prototype.hasOwnProperty.call(same, 'hash'));
+  const changed = buildArtifact(makeAnalysis({ file: 'a', values: ramp.map((value) => value + 1) }));
+  check('contentHash changes with the measurement', same.contentHash !== changed.contentHash);
+  const compareIds = [compareArtifacts(same, stamped).id, compareArtifacts(renamed, stamped).id];
+  check('comparison id ignores provenance', compareIds[0] === compareIds[1], compareIds.join(' vs '));
 }
 
 console.log(failed === 0 ? '\nall compare selftests passed' : `\n${failed} check(s) failed`);

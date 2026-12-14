@@ -201,7 +201,7 @@ node setup.mjs
 
 `compare_tracks` 比较两首曲子的测量量，只回答“谁在哪个时段占优、何时交接”，不产出情感标签，也不吃 `analyze` 的情感/乐器/歌词字段。实现见 `integrations/server/compare-core.mjs`。
 
-- **输入是测量产物**：`buildArtifact` 只挑物理量与比值（`spectral.centroid_hz` Hz、`spectral.high_ratio` 0–1、`loudness.rms_db` dBFS），产物按内容哈希寻址，不含主观评分。两种入口形状都吃：compact 的 `points` 是 `[t, centroid, high]` 数组，full 的是 `{t, end, centroid, high, rmsDb}` 对象；全量结果没有 `windows` 时按同一窗口定义从 `frames` 重建响度序列，所以 CLI / `analyzeBuffer` 直接调用不会得到空比较，重建来源记在 `sources`，真缺数据时写进 `warnings` 而不是静默跳过。
+- **输入是测量产物**：`buildArtifact` 只挑物理量与比值（`spectral.centroid_hz` Hz、`spectral.high_ratio` 0–1、`loudness.rms_db` dBFS），不含主观评分。`contentHash` 只覆盖测量内容（`series / stepSec / durationSec / sampleRate / scalars`），文件名、`impl`、`analyzedBy`、构念根、容差、`sources`、`warnings` 作为 provenance 附在旁——改名或升版本不会改 id，id 才能当引用用；反之测量一变 id 就变。曲线点两种形状都吃：compact 的 `points` 是 `[t, centroid, high]` 数组，full 的是 `{t, end, centroid, high, rmsDb}` 对象；响度序列优先用 `windows[].db`，缺 `windows` 时按同一窗口定义从 `frames` 重建（来源记在 `sources`），真缺数据时写进 `warnings` 而不是静默跳过。
 - **两条表示**：绝对值回答“谁更亮/更响”，轨内百分位回答“形状是否不同”；两条表示各自出段，再按时间段互检。
 - **状态机与滞回**：阈值由差值序列的一阶差分推稳健 σ（IQR 估计，去掉趋势），进入阈值 2σ、退出阈值 1σ；`crossings` 只由相邻主导段的 leader 变化产生，因此 `from/to` 必然交替，不会出现连续两次同向“交接”。
 - **两档分辨率**：窗级 σ 只回答“单个窗是不是噪声”，段级判定用段自己的 `mde = 2σ/√n`——段均值压了 √n 的噪声，拿单窗噪声底判段级效应会让混音一复杂就只剩响度敢说话。每段带 `windows / mean / mde / confidence`，`|mean| ≥ 2·mde` 才是 `high`。

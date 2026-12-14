@@ -270,7 +270,18 @@ export function buildArtifact(analysis) {
     },
     warnings,
   };
-  artifact.hash = sha256(canonical({ ...artifact, hash: undefined }));
+  // contentHash 只覆盖会被比较的测量内容：改名、换版本、换数据来源都不改 id，
+  // 这样 id 才能当引用用。出处（file / analyzedBy / impl / 构念根 / 容差 / sources / warnings）
+  // 一律附在旁，不进 id；要判断“这批数是谁算的”读 provenance，不读 id。
+  artifact.contentHash = sha256(
+    canonical({
+      series: artifact.series,
+      stepSec: artifact.stepSec,
+      durationSec: artifact.durationSec,
+      sampleRate: artifact.sampleRate,
+      scalars: artifact.scalars,
+    }),
+  );
   return artifact;
 }
 
@@ -515,7 +526,7 @@ function attributionFor(a, b, from, to) {
  * 两条表示逐点比对，超过各自 MDE 且方向相反的区段算作分歧，并给区间级归因。
  */
 export function compareArtifacts(a, b) {
-  const sameInput = a.hash === b.hash;
+  const sameInput = a.contentHash === b.contentHash;
   const { times, step } = gridFor(a, b);
   const coverage = times.length ? [0, times[times.length - 1] + step] : [0, 0];
   const metrics = {};
@@ -630,7 +641,10 @@ export function compareArtifacts(a, b) {
       impl: VERSION,
       tolerance: { rev: TOLERANCE.rev, hash: TOLERANCE_VER },
     },
-    parents: { a: { hash: a.hash, file: a.file, artifact: a.version }, b: { hash: b.hash, file: b.file, artifact: b.version } },
+    parents: {
+      a: { contentHash: a.contentHash, file: a.file, artifact: a.version },
+      b: { contentHash: b.contentHash, file: b.file, artifact: b.version },
+    },
     acceptance: {
       handoverCount: 'absolute representation; decidable and high-confidence crossings only',
       handoverScope: 'per construct and per representation; counts are never summed across physical quantities',
@@ -663,7 +677,10 @@ export function compareArtifacts(a, b) {
     disagreements,
   };
 
-  payload.id = `cmp_${sha256(canonical(payload)).slice(0, 16)}`;
+  // 结果 id 只由结论决定：实现版本、文件名、验收文案变动都不改 id，
+  // 否则同一个结论每升一次版本就换一个引用。
+  const findings = { coverage, stepSec: step, sameInput, metrics, handovers, disagreements };
+  payload.id = `cmp_${sha256(canonical(findings)).slice(0, 16)}`;
   return payload;
 }
 
