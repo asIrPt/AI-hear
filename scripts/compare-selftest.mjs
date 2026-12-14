@@ -284,7 +284,8 @@ const crossingChain = (segments, crossings) => {
   const windows = Array.from({ length: 12 }, (_, i) => ({ t: i * windowSec, end: i * windowSec + windowSec, db: -20 + i * 0.1 }));
   const fullShape = {
     file: 'full',
-    duration: 120,
+    // full 给的是原始时长（未取整），compact 给的是 1 位小数，且 compact 不带 sampleRate
+    duration: 121.08108843537416,
     sampleRate: 44100,
     spectralCurve: { windowSec: step, points: ramp.map((value, index) => ({ t: index * step, centroid: value, high: 0.1 })) },
     windows,
@@ -297,8 +298,7 @@ const crossingChain = (segments, crossings) => {
 
   const compactShape = {
     file: 'compact',
-    durationSec: 120,
-    sampleRate: 44100,
+    durationSec: 121.1,
     spectralCurve: { windowSec: step, points: ramp.map((value, index) => [index * step, value, 0.1]) },
     windows,
     loudness: { rmsDb: -20, dynamicRangeDb: 8 },
@@ -308,6 +308,18 @@ const crossingChain = (segments, crossings) => {
     'full and compact entries agree on rms',
     JSON.stringify(fromFull.series.rms_db) === JSON.stringify(fromCompact.series.rms_db),
     JSON.stringify({ full: fromFull.series.rms_db.slice(0, 3), compact: fromCompact.series.rms_db.slice(0, 3) }),
+  );
+  check(
+    'full and compact entries share a contentHash',
+    fromFull.contentHash === fromCompact.contentHash,
+    `${fromFull.contentHash.slice(0, 12)} vs ${fromCompact.contentHash.slice(0, 12)}`,
+  );
+  check('artifact keeps the precise duration', fromFull.durationSec === 121.08108843537416, String(fromFull.durationSec));
+  const retimed = buildArtifact({ ...fullShape, duration: 121.9, sampleRate: 48000 });
+  check(
+    'contentHash ignores sampleRate and sub-step duration drift',
+    retimed.contentHash === fromFull.contentHash,
+    `${retimed.contentHash.slice(0, 12)} vs ${fromFull.contentHash.slice(0, 12)}`,
   );
 
   const missing = buildArtifact({ file: 'bare', duration: 120, spectralCurve: { windowSec: step, points: ramp.map((v, i) => [i * step, v, 0.1]) } });

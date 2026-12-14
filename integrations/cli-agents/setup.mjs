@@ -25,7 +25,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const MCP_DIR = path.join(REPO_ROOT, 'integrations', 'deepseek-harness');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const SERVER_PATH = path.join(MCP_DIR, 'server.mjs').replace(/\\/g, '/');
-const VERSION = '0.5.6';
+const VERSION = '0.5.7';
 
 function parseArgs(argv) {
   const args = { _: [] };

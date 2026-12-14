@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.5.6**
+> 当前版本：**0.5.7**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -34,7 +34,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.5.6）
+├─ VERSION                  # 仓库版本（0.5.7）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -201,7 +201,7 @@ node setup.mjs
 
 `compare_tracks` 比较两首曲子的测量量，只回答“谁在哪个时段占优、何时交接”，不产出情感标签，也不吃 `analyze` 的情感/乐器/歌词字段。实现见 `integrations/server/compare-core.mjs`。
 
-- **输入是测量产物**：`buildArtifact` 只挑物理量与比值（`spectral.centroid_hz` Hz、`spectral.high_ratio` 0–1、`loudness.rms_db` dBFS），不含主观评分。`contentHash` 只覆盖测量内容（`series / stepSec / durationSec / sampleRate / scalars`），文件名、`impl`、`analyzedBy`、构念根、容差、`sources`、`warnings` 作为 provenance 附在旁——改名或升版本不会改 id，id 才能当引用用；反之测量一变 id 就变。曲线点两种形状都吃：compact 的 `points` 是 `[t, centroid, high]` 数组，full 的是 `{t, end, centroid, high, rmsDb}` 对象；响度序列优先用 `windows[].db`，缺 `windows` 时按同一窗口定义从 `frames` 重建（来源记在 `sources`），真缺数据时写进 `warnings` 而不是静默跳过。
+- **输入是测量产物**：`buildArtifact` 只挑物理量与比值（`spectral.centroid_hz` Hz、`spectral.high_ratio` 0–1、`loudness.rms_db` dBFS），不含主观评分。`contentHash` 只覆盖 `series / stepSec / durationSec`，其中 `durationSec` 先量化到 step（`ceil(d/step)*step`）——full 与 compact 的摘要精度不同（121.081… / 121.1），同一份音频必须给出同一个 id。文件名、`impl`、`analyzedBy`、构念根、容差、`sampleRate`、`scalars`、`sources`、`warnings` 都是 provenance：改名或升版本不改 id，id 才能当引用用；测量一变 id 就变。曲线点两种形状都吃：compact 的 `points` 是 `[t, centroid, high]` 数组，full 的是 `{t, end, centroid, high, rmsDb}` 对象；响度序列直接用 `windows[].db`（`analyzeBuffer` 算一次，summary 与 compare 共用），缺 `windows` 时写进 `warnings` 而不是另算一套。
 - **两条表示**：绝对值回答“谁更亮/更响”，轨内百分位回答“形状是否不同”；两条表示各自出段，再按时间段互检。
 - **状态机与滞回**：阈值由差值序列的一阶差分推稳健 σ（IQR 估计，去掉趋势），进入阈值 2σ、退出阈值 1σ；`crossings` 只由相邻主导段的 leader 变化产生，因此 `from/to` 必然交替，不会出现连续两次同向“交接”。
 - **两档分辨率**：窗级 σ 只回答“单个窗是不是噪声”，段级判定用段自己的 `mde = 2σ/√n`——段均值压了 √n 的噪声，拿单窗噪声底判段级效应会让混音一复杂就只剩响度敢说话。每段带 `windows / mean / mde / confidence`，`|mean| ≥ 2·mde` 才是 `high`。
@@ -378,7 +378,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.5.6","ffmpeg":true}
+{"ok":true,"version":"0.5.7","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -419,7 +419,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.5.6","ffmpeg":true}
+{"ok":true,"version":"0.5.7","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -737,17 +737,17 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.5.6**，见根目录 `VERSION`。
+当前仓库版本 **0.5.7**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.5.6
-- `integrations/server/package.json`：0.5.6
-- `integrations/asr`：0.5.6
-- Koishi / Discord / Telegram / WeChat 适配器：0.5.6
-- Mirai 插件描述：0.5.6
-- `integrations/deepseek-harness`：0.5.6
-- `integrations/workbuddy`：0.5.6
-- `trae-plugin`：0.5.6
-- `manifest.json` / `AGENTS.md`：0.5.6
+- `package.json`（分析内核）：0.5.7
+- `integrations/server/package.json`：0.5.7
+- `integrations/asr`：0.5.7
+- Koishi / Discord / Telegram / WeChat 适配器：0.5.7
+- Mirai 插件描述：0.5.7
+- `integrations/deepseek-harness`：0.5.7
+- `integrations/workbuddy`：0.5.7
+- `trae-plugin`：0.5.7
+- `manifest.json` / `AGENTS.md`：0.5.7
 
 ## 已知限制
 

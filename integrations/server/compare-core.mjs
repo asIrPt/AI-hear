@@ -14,7 +14,7 @@
  */
 import { createHash } from 'node:crypto';
 
-export const VERSION = '0.5.6';
+export const VERSION = '0.5.7';
 
 /** 容差表：所有数字都必须有出处；改这里必须升 rev，容差哈希随结果输出。 */
 export const TOLERANCE = Object.freeze({
@@ -233,15 +233,17 @@ export function buildArtifact(analysis) {
     warnings,
   };
   // contentHash 只覆盖会被比较的测量内容：改名、换版本、换数据来源都不改 id，
-  // 这样 id 才能当引用用。出处（file / analyzedBy / impl / 构念根 / 容差 / sources / warnings）
-  // 一律附在旁，不进 id；要判断“这批数是谁算的”读 provenance，不读 id。
+  // 这样 id 才能当引用用。出处（file / analyzedBy / impl / 构念根 / 容差 / sampleRate /
+  // scalars / sources / warnings）一律附在旁，不进 id；要判断“这批数是谁算的”读 provenance。
+  // durationSec 量化到 step：full 与 compact 的摘要精度不同（121.081… / 121.1），
+  // 同一份音频不能因此变成两个 id；sampleRate 与 scalars 在 compact 投影里没有，也不进哈希
+  // （响度以 series.rms_db 为准，scalars 只在缺序列时兜底）。
+  const hashDuration = durationSec !== null && step > 0 ? Math.ceil(durationSec / step) * step : durationSec;
   artifact.contentHash = sha256(
     canonical({
       series: artifact.series,
       stepSec: artifact.stepSec,
-      durationSec: artifact.durationSec,
-      sampleRate: artifact.sampleRate,
-      scalars: artifact.scalars,
+      durationSec: hashDuration,
     }),
   );
   return artifact;
