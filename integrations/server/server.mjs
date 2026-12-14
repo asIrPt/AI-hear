@@ -18,8 +18,15 @@
  *       "lrc": "[00:12.00]...",  // 可选歌词
  *       "options": { "hopSize": 2048 }
  *     }
+ *   POST /compare
+ *     {
+ *       "a": { "audioBase64": "...", "filename": "a.mp3" },
+ *       "b": { "audioBase64": "...", "filename": "b.mp3" }
+ *     }
+ *     只比测量量（构念/表示/状态/交接），不产出情感或标签；响应 { ok, version, result }
  */
 import http from 'node:http';
+import { buildArtifact, compareArtifacts } from './compare-core.mjs';
 import {
   analyzeBuffer,
   buildSummary,
@@ -31,9 +38,11 @@ import {
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.5.4';
+const VERSION = '0.5.5';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
+/** /compare 要同时收两个文件（base64 后约 1.4 倍），单独放宽请求体上限 */
+const MAX_COMPARE_BODY = 120 * 1024 * 1024;
 
 let ffmpegAvailable = false;
 
@@ -49,13 +58,13 @@ function send(res, status, payload) {
   res.end(body);
 }
 
-function readBody(req) {
+function readBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY) {
+      if (size > limit) {
         reject(new Error('请求体过大'));
         req.destroy();
         return;
@@ -105,6 +114,35 @@ const server = http.createServer(async (req, res) => {
       });
     } catch (err) {
       console.error('[spectrogram]', err);
+      return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/compare') {
+    try {
+      const raw = await readBody(req, MAX_COMPARE_BODY);
+      const payload = JSON.parse(raw.toString('utf8') || '{}');
+      const artifacts = {};
+      for (const side of ['a', 'b']) {
+        const entry = payload[side] || {};
+        if (!entry.audioBase64) throw new Error(`缺少 ${side}.audioBase64`);
+        const audio = Buffer.from(entry.audioBase64, 'base64');
+        if (!audio.length) throw new Error(`${side} 媒体数据为空`);
+        if (audio.length > MAX_AUDIO) throw new Error(`${side} 媒体文件过大（上限 40MB）`);
+        // 关系层只吃测量量：不跑 ASR、分轨与乐器识别，避免为比较付额外的模型开销
+        const { analysis } = await analyzeBuffer({
+          buffer: audio,
+          filename: entry.filename || `${side}.bin`,
+          lrc: '',
+          asr: false,
+          instruments: false,
+          vocal: false,
+        });
+        artifacts[side] = buildArtifact({ ...analysis, analyzedBy: VERSION });
+      }
+      return send(res, 200, { ok: true, version: VERSION, result: compareArtifacts(artifacts.a, artifacts.b) });
+    } catch (err) {
+      console.error('[compare]', err);
       return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
     }
   }

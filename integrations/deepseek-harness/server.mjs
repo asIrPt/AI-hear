@@ -16,14 +16,13 @@ import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { buildArtifact, compareArtifacts } from '../server/compare-core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.5.4';
+const VERSION = '0.5.5';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -62,6 +61,28 @@ async function fetchHealth(endpoint, timeoutMs = 2500) {
     return null;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** /analyze 地址换成 /compare */
+function compareUrl(endpoint) {
+  const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
+  return value.endsWith('/analyze')
+    ? `${value.slice(0, -'/analyze'.length)}/compare`
+    : `${value}/compare`;
+}
+
+/** 服务不可用且是本机地址时自动拉起；返回 health，远程地址不可用则返回 null */
+async function ensureService(endpoint) {
+  const health = await fetchHealth(endpoint);
+  if (health) return health;
+  const port = localPortOf(endpoint);
+  if (!port) return null;
+  try {
+    const started = await startServer(port);
+    return started.health;
+  } catch (err) {
+    throw new Error(`分析服务不可用：${endpoint}，自动启动失败：${err && err.message ? err.message : err}`);
   }
 }
 
@@ -129,20 +150,7 @@ async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, titl
   }
 
   const url = endpoint || DEFAULT_ENDPOINT;
-  let health = await fetchHealth(url);
-  if (!health) {
-    const port = localPortOf(url);
-    if (port) {
-      try {
-        const started = await startServer(port);
-        health = started.health;
-      } catch (err) {
-        throw new Error(
-          `分析服务不可用：${url}，自动启动失败：${err && err.message ? err.message : err}`,
-        );
-      }
-    }
-  }
+  const health = await ensureService(url);
   if (!health) {
     throw new Error(
       `分析服务不可用：${url}。请先调用 music_analyzer_start，或运行 docker compose up -d / node integrations/server/server.mjs`,
@@ -171,8 +179,6 @@ async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, titl
     });
     const data = await response.json();
     if (!data.ok) throw new Error(data.error || '分析服务返回异常');
-    // 记录实际产出测量的进程版本：/health 反映的是运行中的代码，而不是磁盘上的文件
-    data.analyzedBy = health.version || null;
     return data;
   } catch (err) {
     if (err && err.name === 'AbortError') throw new Error('分析超时（300 秒）');
@@ -207,9 +213,52 @@ async function loadAnalysis(filePath, endpoint, asr = false, vocal = false) {
     'auto',
   );
   const result = data.result;
-  if (result) result.analyzedBy = data.analyzedBy || null;
   cachePut(key, result);
   return result;
+}
+
+/** 读一个比较侧：校验存在性与大小，转成 /compare 需要的形状 */
+async function readSide(filePath) {
+  const absolute = path.resolve(filePath);
+  const stat = await fs.stat(absolute).catch(() => null);
+  if (!stat || !stat.isFile()) throw new Error(`媒体文件不存在：${absolute}`);
+  if (stat.size > MAX_FILE_BYTES) {
+    throw new Error(`媒体文件过大（上限 ${Math.round(MAX_FILE_BYTES / 1024 / 1024)}MB）：${absolute}`);
+  }
+  return { audioBase64: (await fs.readFile(absolute)).toString('base64'), filename: path.basename(absolute) };
+}
+
+/**
+ * 两首曲子交给分析服务的 /compare：测量、产物与关系判定都在服务侧完成，
+ * 这样 MCP 与任何直接调 HTTP 的 bot 走的是同一套实现，版本也从服务端带回来。
+ */
+async function compareFiles(fileA, fileB, endpoint) {
+  const url = compareUrl(endpoint);
+  const health = await ensureService(endpoint || DEFAULT_ENDPOINT);
+  if (!health) {
+    throw new Error(
+      `比较服务不可用：${url}。请先调用 music_analyzer_start，或运行 node integrations/server/server.mjs / docker compose up -d`,
+    );
+  }
+  const [first, second] = await Promise.all([readSide(fileA), readSide(fileB)]);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 600000);
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({ a: first, b: second }),
+    });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || '比较服务返回异常');
+    return data.result;
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new Error('比较超时（600 秒）');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function startServer(port) {
@@ -415,9 +464,7 @@ server.registerTool(
   },
   async ({ file_a, file_b, endpoint }) => {
     try {
-      const first = await loadAnalysis(file_a, endpoint, false, false);
-      const second = await loadAnalysis(file_b, endpoint, false, false);
-      const result = compareArtifacts(buildArtifact(first), buildArtifact(second));
+      const result = await compareFiles(file_a, file_b, endpoint);
       return textResult(JSON.stringify(result));
     } catch (err) {
       return errorResult(err && err.message ? err.message : String(err));

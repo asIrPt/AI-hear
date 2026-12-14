@@ -221,13 +221,15 @@ const crossingChain = (segments, crossings) => {
       windowSec: 5,
       points: values.map((value, index) => ({ t: index * 5, end: (index + 1) * 5, centroid: value, high: 0.1 })),
     },
-    frames: Array.from({ length: 240 }, (_, i) => ({ time: i * 0.5, rms: 0.1 })),
+    // 真实 /analyze?detail=full 的形状：没有 frames，但有 windows 逐窗时间线
+    windows: Array.from({ length: 12 }, (_, index) => ({ t: index * 10, end: index * 10 + 10, db: -20 })),
     loudness: { rmsDb: -20, dynamicRangeDb: 8 },
   };
   const artifact = buildArtifact(fullShape);
   check('full-shape points parsed', artifact.series.centroid_hz && artifact.series.centroid_hz.length === values.length, JSON.stringify(Object.keys(artifact.series)));
   check('full-shape duration parsed', artifact.durationSec === values.length * 5, String(artifact.durationSec));
   check('full-shape no warnings', artifact.warnings.length === 0, JSON.stringify(artifact.warnings));
+  check('full-shape rms comes from windows', artifact.sources.rms_db === 'windows', JSON.stringify(artifact.sources));
   const result = compareArtifacts(artifact, artifact);
   check('full-shape compare not not-applicable', result.mde['spectral.centroid_hz'].state !== 'not-applicable');
 }

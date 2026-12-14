@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.5.4**
+> 当前版本：**0.5.5**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -34,7 +34,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.5.4）
+├─ VERSION                  # 仓库版本（0.5.5）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -216,6 +216,7 @@ node setup.mjs
 - **计划中的构念**：`PLANNED_CONSTRUCTS` 只登记定义与失效场景、不进构念根。`timbre.attack_rise_ms` 在全混音上测的是鼓的瞬态而不是演奏法（失效方向固定：有打击乐就显得更“硬”），须走 HPSS 谐波分量或按轨测；`space.reverb_decay_slope` 先被有损编码砍掉混响尾巴，128 kbps 以下基本测的是编码器，需限定无损或把码率写成协变量。
 - **自检**：`node scripts/compare-selftest.mjs` 用合成曲线验证自比较 0 事件（逐构念/逐表示）、交叉与分段一致、近行平交叉标不可判、段级 MDE、亚阈值偏移判 `undetermined` 而不是“无差异”、单窗尖峰不成段、段级分歧、边界截断只标注、`impl`/`analyzedBy` 分离、full/compact 入口一致、区间 MDE 归因、版本哈希、产物不含情感字段。
 - **真实曲目夹具**：`node scripts/compare-fixture.mjs --a <A> --b <B>` 走 `analyze-core` + `compare-core`，不经过 8787。默认断言质心绝对表示上存在一个 `decidable` 交接、时间落在 104 ± 10、方向 `b→a`、incoming 段 `censored: end`、且 `mean/mde ≥ 1.5`。断言的是结构量（时间、方向、截断、效应比），不是 `high/low` 标签或换手总数——分类留给消费方按用途选（严格用 high，看趋势用 decidable）。
+- **HTTP 端点**：`POST /compare`，body 为 `{ "a": { "audioBase64": "...", "filename": "a.mp3" }, "b": { ... } }`，返回 `{ ok, version, result }`。服务侧自己跑测量（不跑 ASR / 分轨）再比，所以非 MCP 的 bot 适配器可以直接调；MCP 的 `compare_tracks` 也是转发到这个端点，两边只有一套实现。`/analyze` 的 `full` 与 `compact` 现在都带 `windows` 逐窗时间线，响度构念不会再因为入口不同而降级。
 
 `analyze_music` 支持 `file_path`、可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`（`auto` / `mix` / `original`）、`image`（默认 false）。`detail` 默认 `minimal`：只回文件时长、调性、BPM、音色标签、主乐器、人声概要、情感四维与标签（约 1 KB，几百 token）；`compact` 才带逐窗时间线、乐器时间线与频谱曲线，`full` 返回完整字段。传 `image: true` 会额外返回一张 1000×500 的频谱图（JPEG，约 200 KB），比逐窗 JSON 便宜得多；没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标；清唱会自动改用原音频并跳过乐器结论。
 
@@ -377,7 +378,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.5.4","ffmpeg":true}
+{"ok":true,"version":"0.5.5","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -418,7 +419,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.5.4","ffmpeg":true}
+{"ok":true,"version":"0.5.5","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -736,17 +737,17 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.5.4**，见根目录 `VERSION`。
+当前仓库版本 **0.5.5**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.5.4
-- `integrations/server/package.json`：0.5.4
-- `integrations/asr`：0.5.4
-- Koishi / Discord / Telegram / WeChat 适配器：0.5.4
-- Mirai 插件描述：0.5.4
-- `integrations/deepseek-harness`：0.5.4
-- `integrations/workbuddy`：0.5.4
-- `trae-plugin`：0.5.4
-- `manifest.json` / `AGENTS.md`：0.5.4
+- `package.json`（分析内核）：0.5.5
+- `integrations/server/package.json`：0.5.5
+- `integrations/asr`：0.5.5
+- Koishi / Discord / Telegram / WeChat 适配器：0.5.5
+- Mirai 插件描述：0.5.5
+- `integrations/deepseek-harness`：0.5.5
+- `integrations/workbuddy`：0.5.5
+- `trae-plugin`：0.5.5
+- `manifest.json` / `AGENTS.md`：0.5.5
 
 ## 已知限制
 

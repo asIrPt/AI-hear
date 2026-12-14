@@ -49,7 +49,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.5.4 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.5.5 (+https://github.com/asIrPt/ai-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -1289,7 +1289,12 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
     lyricsLookup: lyricsLookup || null,
   };
 
-  return { text: buildText(result), result };
+  const text = buildText(result);
+  // 全量结果也带一份逐窗时间线：关系层（compare）的响度构念靠 windows[].db，
+  // 只给 frames 会把逐帧数组塞进响应，只给 curve 又换了定义（10log10 能量均 vs 20log10 幅度均）
+  result.windows = buildCompactWindows(analysis, COMPACT_WINDOW_SEC);
+
+  return { text, result };
 }
 
 /**
@@ -1470,7 +1475,8 @@ export function buildCompactSummary(
       : null,
   };
 
-  if (!alignment) result.windows = buildCompactWindows(analysis, COMPACT_WINDOW_SEC);
+  // 逐窗时间线始终带上：关系层的响度构念依赖 windows[].db，缺了就等于把这条构念降级
+  result.windows = buildCompactWindows(analysis, COMPACT_WINDOW_SEC);
   return { text, result };
 }
 

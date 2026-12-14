@@ -14,7 +14,7 @@
  */
 import { createHash } from 'node:crypto';
 
-export const VERSION = '0.5.4';
+export const VERSION = '0.5.5';
 
 /** 容差表：所有数字都必须有出处；改这里必须升 rev，容差哈希随结果输出。 */
 export const TOLERANCE = Object.freeze({
