@@ -4,13 +4,13 @@
  */
 import { analyzeMusic, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.5.10';
+const VERSION = '0.6.0';
 
 const TOOLS = [
   {
     name: 'analyze_music',
     description:
-      '分析本地音频/视频文件的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时可调用本地 ASR 自动识别歌词。支持 WAV、SILK、MP3、OGG、FLAC 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。',
+      '分析本地音频/视频文件的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时可调用本地 ASR 自动识别歌词。支持 WAV、SILK、MP3、OGG、FLAC 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。返回的是测量数据：请据此写出听感与判断，不要原样复述字段。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -120,7 +120,10 @@ async function handle(message) {
           capabilities: { tools: {} },
           serverInfo: { name: 'ai-hear', version: VERSION },
           instructions:
-            '当用户要求分析音乐、音频、歌曲的调性、旋律、和声、音色、情感或歌词对齐时，调用 analyze_music。',
+            '本服务器给你的是测量数据，不是结论稿。当用户要求分析音乐、音频、歌曲的调性、旋律、和声、音色、情感或歌词对齐时调用 analyze_music；' +
+            '回复时先用自然语言讲听感与结构，再给判断与思考（风格、编曲意图、情绪走向、你不确定的地方）；' +
+            '不要原样粘贴 JSON、字段名或整段逐窗数据，数值只在支撑判断时引用一两个；' +
+            '区分「测量到的」和「你推测的」，不要把测量数值包装成审美结论。',
         },
       });
       return;

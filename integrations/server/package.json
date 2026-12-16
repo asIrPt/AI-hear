@@ -1,6 +1,6 @@
 {
   "name": "music-analyzer-server",
-  "version": "0.5.10",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "通用音乐分析 HTTP 服务与 CLI，供各类 bot 调用",

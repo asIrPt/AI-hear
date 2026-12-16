@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.5.10**
+当前版本：**0.6.0**
 
 ## 0. 先决条件
 
@@ -85,6 +85,8 @@ node setup.mjs
 - `mcp__ai-hear__compare_tracks`（参数：`file_a`、`file_b`；只比测量量，不产情感标签）
 
 `analyze_music` 的 `asr` 默认 true；没有 LRC 时先查在线歌词库，再调用 ASR 生成歌词并对齐。`detail` 默认 `minimal`（约 1 KB、几百 token，只回十几个标量），传 `compact` 才带逐窗时间线，传 `full` 返回完整字段；`image: true` 额外返回 1000×500 频谱图（JPEG）。整首逐窗数据不要一次拉完，用 `query_analysis` 按秒取：同一文件首次会分析并缓存，后续只返回该段窗口/乐器/曲线/歌词，通常几百字节。
+
+工具返回的是测量数据，不是结论稿。MCP `initialize` 的 `instructions` 要求 Agent 先讲听感与结构、再给判断与思考（风格、编曲意图、情绪走向、不确定处），不要原样贴 JSON/字段/逐窗数组，数值只在支撑判断时引用，并区分“测量到的”和“推测的”。
 
 MCP 管理器里的服务器不会出现在 Harness 的「插件」列表。需要带开关的插件条目时，装仓库里的插件壳：
 
@@ -186,7 +188,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.5.10","ffmpeg":true}
+{"ok":true,"version":"0.6.0","ffmpeg":true}
 ```
 
 ### HTTP 接口（不走 MCP 时）
@@ -198,7 +200,7 @@ node server.mjs
 {"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}
 ```
 
-返回 `{ "ok": true, "version": "0.5.10", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+返回 `{ "ok": true, "version": "0.6.0", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
 
@@ -283,7 +285,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.5.10",
+  "version": "0.6.0",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -307,6 +309,6 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.5.10`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.6.0`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
 
 推进规则：新增构念 / 新层走 minor，修 bug 与补端点走 patch；**发布前不允许留已知降级构念**（某条构念在真实入口上永远不可比，等同没实现）。服务重启后 `/health` 的版本要与记录里的 `analyzedBy` 一致；`impl` 只代表关系层，不代表测量侧。

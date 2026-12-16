@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.5.10';
+const VERSION = '0.6.0';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -297,7 +297,17 @@ async function startServer(port) {
   throw new Error(`分析服务启动超时，查看日志：${logPath}`);
 }
 
-const server = new McpServer({ name: 'ai-hear', version: VERSION });
+/** 工具返回的是测量数据，写给人看的东西由模型自己产出；这里把口径钉在 initialize 里 */
+const SERVER_INSTRUCTIONS = [
+  '本服务器给你的是测量数据，不是结论稿。回复用户时：',
+  '1) 先用自然语言讲听感与结构：发生了什么、你注意到什么、整体印象；',
+  '2) 再给判断与思考：风格、编曲意图、情绪怎么走，以及你不确定的地方和原因；',
+  '3) 不要原样粘贴 JSON、字段名或整段逐窗数据；数值只在支撑某个判断时引用一两个；',
+  '4) 区分「测量到的」和「你推测的」，不要把测量数值包装成审美结论；',
+  '5) 需要细节（某段响度、和弦、歌词、乐器变化）用 query_analysis 按秒取，不要一次拉整首。',
+].join('\n');
+
+const server = new McpServer({ name: 'ai-hear', version: VERSION }, { instructions: SERVER_INSTRUCTIONS });
 
 server.registerTool(
   'music_analyzer_health',
@@ -341,7 +351,7 @@ server.registerTool(
   {
     title: '分析音乐',
     description:
-      '分析本地音频/视频文件的调性、旋律、和声、节奏、音色与情感；没有 LRC 时先尝试在线歌词库，找不到再用本地 ASR 识别歌词并对齐。低置信度歌词句末会标（?）。默认用 Demucs 分离人声并单独分析音域、颤音、气声与演唱情感。支持 WAV、SILK、MP3、OGG 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。',
+      '分析本地音频/视频文件的调性、旋律、和声、节奏、音色与情感；没有 LRC 时先尝试在线歌词库，找不到再用本地 ASR 识别歌词并对齐。低置信度歌词句末会标（?）。默认用 Demucs 分离人声并单独分析音域、颤音、气声与演唱情感。支持 WAV、SILK、MP3、OGG 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。返回的是测量数据：请据此写出听感与判断，不要原样复述字段。',
     inputSchema: {
       file_path: z.string().describe('音频/视频文件的绝对路径，例如 D:/music/song.mp3 或 D:/video/clip.mp4'),
       lrc_path: z.string().optional().describe('可选，LRC 歌词文件的绝对路径'),
@@ -397,7 +407,7 @@ server.registerTool(
   {
     title: '按时间段查询分析细节',
     description:
-      '只取指定秒段的分析细节：该段的时间窗（调性/和弦/响度/亮度）、乐器段、频谱曲线点、歌词句。首次查询会先跑一次分析并缓存（同一文件后续查询不再重算），这样整首的逐窗数据不必每次都塞进对话。',
+      '只取指定秒段的分析细节：该段的时间窗（调性/和弦/响度/亮度）、乐器段、频谱曲线点、歌词句。首次查询会先跑一次分析并缓存（同一文件后续查询不再重算），这样整首的逐窗数据不必每次都塞进对话。返回的是局部测量数据：用于支撑你的描述，不要把窗口数组原样贴给用户。',
     inputSchema: {
       file_path: z.string().describe('音频/视频文件的绝对路径'),
       start: z.number().min(0).optional().describe('起始秒，默认 0'),
@@ -457,7 +467,7 @@ server.registerTool(
   {
     title: '跨曲关系比较',
     description:
-      '比较两首曲子的测量量，输出“谁在哪个时段占优、何时交接”，不产出情感标签与分数。每个构念给绝对量与轨内百分位两条表示；两者不一致的区间会尝试归因（电平或 EQ 偏移/动态处理/编码或采样差异/未归因）。结果带构念、实现与容差版本，空结果会给出最小可检出效应 MDE。',
+      '比较两首曲子的测量量，输出“谁在哪个时段占优、何时交接”，不产出情感标签与分数。每个构念给绝对量与轨内百分位两条表示；两者不一致的区间会尝试归因（电平或 EQ 偏移/动态处理/编码或采样差异/未归因）。结果带构念、实现与容差版本，空结果会给出最小可检出效应 MDE。请把结论讲成两首歌的关系与听感差异，不要贴原始结构。',
     inputSchema: {
       file_a: z.string().describe('第一个音频/视频文件的绝对路径'),
       file_b: z.string().describe('第二个音频/视频文件的绝对路径'),

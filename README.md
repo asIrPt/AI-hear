@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.5.10**
+> 当前版本：**0.6.0**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -34,7 +34,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.5.10）
+├─ VERSION                  # 仓库版本（0.6.0）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -196,6 +196,8 @@ node setup.mjs
 - `mcp__ai-hear__music_analyzer_start`
 - `mcp__ai-hear__query_analysis`
 - `mcp__ai-hear__compare_tracks`
+
+工具返回的是测量数据，不是结论稿。MCP `initialize` 的 `instructions` 要求 Agent：先用自然语言讲听感与结构，再给判断与思考（风格、编曲意图、情绪走向、不确定处）；不要原样贴 JSON、字段名或整段逐窗数组，数值只在支撑判断时引用一两个；区分“测量到的”和“你推测的”；需要细节用 `query_analysis` 按秒取。
 
 ### 关系层（compare）
 
@@ -378,7 +380,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.5.10","ffmpeg":true}
+{"ok":true,"version":"0.6.0","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -419,7 +421,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.5.10","ffmpeg":true}
+{"ok":true,"version":"0.6.0","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -737,18 +739,18 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.5.10**，见根目录 `VERSION`。
+当前仓库版本 **0.6.0**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.5.10
-- `integrations/server/package.json`：0.5.10
-- `integrations/asr`：0.5.10
-- Koishi / Discord / Telegram / WeChat 适配器：0.5.10
-- Mirai 插件描述：0.5.10
-- `integrations/deepseek-harness`：0.5.10
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.5.10
-- `integrations/workbuddy`：0.5.10
-- `trae-plugin`：0.5.10
-- `manifest.json` / `AGENTS.md`：0.5.10
+- `package.json`（分析内核）：0.6.0
+- `integrations/server/package.json`：0.6.0
+- `integrations/asr`：0.6.0
+- Koishi / Discord / Telegram / WeChat 适配器：0.6.0
+- Mirai 插件描述：0.6.0
+- `integrations/deepseek-harness`：0.6.0
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.0
+- `integrations/workbuddy`：0.6.0
+- `trae-plugin`：0.6.0
+- `manifest.json` / `AGENTS.md`：0.6.0
 
 ## 已知限制
 
