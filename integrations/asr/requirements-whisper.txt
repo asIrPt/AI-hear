@@ -4,3 +4,5 @@ demucs>=4.1.0
 transformers>=4.40
 librosa>=0.10
 soundfile>=0.12
+# 分析服务会在这个 venv 里找 yt-dlp，用来解析 B站 / YouTube / 抖音 链接（直链不需要）
+yt-dlp>=2025.1.1

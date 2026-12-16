@@ -13,7 +13,8 @@
  *   GET  /health
  *   POST /analyze
  *     {
- *       "audioBase64": "...",     // 必填
+ *       "audioBase64": "...",     // 与 url 二选一
+ *       "url": "https://...",     // 直链或平台页面（B站/YouTube/抖音，需 yt-dlp）
  *       "filename": "song.mp3",  // 用于判断格式
  *       "lrc": "[00:12.00]...",  // 可选歌词
  *       "options": { "hopSize": 2048 }
@@ -35,10 +36,11 @@ import {
   renderSpectrogram,
   hasFfmpeg,
 } from './analyze-core.mjs';
+import { fetchMedia } from './download.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.6.0';
+const VERSION = '0.6.2';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 /** /compare 要同时收两个文件（base64 后约 1.4 倍），单独放宽请求体上限 */
@@ -97,8 +99,9 @@ const server = http.createServer(async (req, res) => {
     try {
       const raw = await readBody(req);
       const payload = JSON.parse(raw.toString('utf8'));
-      if (!payload || !payload.audioBase64) throw new Error('缺少 audioBase64');
-      const audio = Buffer.from(payload.audioBase64, 'base64');
+      const urlInput = payload && typeof payload.url === 'string' ? payload.url.trim() : '';
+      if (!payload || (!payload.audioBase64 && !urlInput)) throw new Error('缺少 audioBase64（或传 url）');
+      const audio = urlInput ? (await fetchMedia(urlInput)).buffer : Buffer.from(payload.audioBase64, 'base64');
       if (!audio.length) throw new Error('媒体数据为空');
       if (audio.length > MAX_AUDIO) throw new Error('媒体文件过大（音频/视频上限 40MB）');
       const width = Math.min(2000, Math.max(320, Number(payload.width) || 1000));
@@ -154,20 +157,50 @@ const server = http.createServer(async (req, res) => {
   try {
     const raw = await readBody(req);
     const payload = JSON.parse(raw.toString('utf8'));
-    if (!payload || !payload.audioBase64) throw new Error('缺少 audioBase64');
+    const urlInput = typeof payload.url === 'string' ? payload.url.trim() : '';
+    if (!payload.audioBase64 && !urlInput) throw new Error('缺少 audioBase64（或传 url 让服务自己抓）');
 
-    const audio = Buffer.from(payload.audioBase64, 'base64');
-    if (!audio.length) throw new Error('媒体数据为空');
-    if (audio.length > MAX_AUDIO) throw new Error('媒体文件过大（音频/视频上限 40MB）');
+    let audio;
+    let filename = payload.filename || 'audio.bin';
+    let source = null;
+    let lyricsText = '';
+    let subtitleLrc = '';
+    let title = payload.title || '';
+    let artist = payload.artist || '';
+    if (urlInput) {
+      // 链接由服务端抓：直链直接读字节，平台页面交给 yt-dlp
+      const media = await fetchMedia(urlInput);
+      if (!media.buffer.length) throw new Error('抓取到的媒体为空');
+      if (media.buffer.length > MAX_AUDIO) throw new Error('媒体文件过大（音频/视频上限 40MB）');
+      audio = media.buffer;
+      filename = payload.filename || media.filename;
+      // 简介里的歌词比 ASR 准，歌名/歌手也能拿来查在线歌词库
+      lyricsText = media.description || '';
+      subtitleLrc = media.subtitleLrc || '';
+      title = title || media.title || '';
+      artist = artist || media.uploader || '';
+      source = {
+        url: urlInput,
+        via: media.via,
+        hasDescription: Boolean(lyricsText),
+        subtitle: media.subtitleLang || null,
+      };
+    } else {
+      audio = Buffer.from(payload.audioBase64, 'base64');
+      if (!audio.length) throw new Error('媒体数据为空');
+      if (audio.length > MAX_AUDIO) throw new Error('媒体文件过大（音频/视频上限 40MB）');
+    }
 
     const { analysis, alignment, asr, lyricsLookup } = await analyzeBuffer({
       buffer: audio,
-      filename: payload.filename || 'audio.bin',
+      filename,
       lrc: payload.lrc || '',
       asr: payload.asr === true,
       asrUrl: payload.asrUrl,
-      title: payload.title || '',
-      artist: payload.artist || '',
+      title,
+      artist,
+      lyricsText,
+      subtitleLrc,
       instruments: payload.instruments !== false,
       vocal: payload.vocal === true,
       vocalSource: payload.vocalSource,
@@ -176,11 +209,11 @@ const server = http.createServer(async (req, res) => {
     const detail = ['compact', 'minimal'].includes(payload.detail) ? payload.detail : 'full';
     const summary =
       detail === 'minimal'
-        ? buildMinimalSummary(analysis, alignment, payload.filename || 'audio', asr, lyricsLookup)
+        ? buildMinimalSummary(analysis, alignment, filename, asr, lyricsLookup)
         : detail === 'compact'
-          ? buildCompactSummary(analysis, alignment, payload.filename || 'audio', asr, lyricsLookup)
-          : buildSummary(analysis, alignment, payload.filename || 'audio', asr, lyricsLookup);
-    send(res, 200, { ok: true, detail, text: summary.text, result: summary.result });
+          ? buildCompactSummary(analysis, alignment, filename, asr, lyricsLookup)
+          : buildSummary(analysis, alignment, filename, asr, lyricsLookup);
+    send(res, 200, { ok: true, detail, text: summary.text, result: summary.result, source });
   } catch (err) {
     console.error('[analyze]', err);
     send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });

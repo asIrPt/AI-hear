@@ -24,6 +24,7 @@ import {
   rebuildEmotion,
   NOTE_NAMES,
 } from '../../music-analyzer.js';
+import { VOICE_PROFILE, VOICE_PROFILE_VER } from './vocal-construct.mjs';
 
 const { decode: decodeSilk, isSilk } = silkWasm;
 
@@ -49,7 +50,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.6.0 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.6.2 (+https://github.com/asIrPt/ai-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -377,8 +378,9 @@ function selectVoicedByClarity(voiced) {
 }
 
 /**
- * 按时间窗判断男声/女声/合唱。
- * 合唱的判据：同一窗口里同时存在两个相距 ≥7 个半音的稳定音高簇，且各占 20% 以上。
+ * 按时间窗给“音区”，不给性别。
+ * 性别是整条轨的属性（见 buildVocalProfile），逐窗判性别必然把跨八度的旋律切成两个人。
+ * 边界与判定参数全部来自 vocal-construct.mjs 的构念表。
  */
 function buildVocalTimeline(timeline, duration) {
   if (!Array.isArray(timeline) || !timeline.length || !(duration > 0)) return null;
@@ -405,7 +407,7 @@ function buildVocalTimeline(timeline, duration) {
       continue;
     }
     const voicedRatio = bucket.midis.length / Math.max(1, bucket.total);
-    if (voicedRatio < 0.2) {
+    if (voicedRatio < VOICE_PROFILE.minVoicedRatio) {
       stats.push({ start, end, type: '无人声', confidence: round(voicedRatio, 2) });
       continue;
     }
@@ -423,10 +425,28 @@ function buildVocalTimeline(timeline, duration) {
     const top = peaks[0];
     const second = peaks.find(([key]) => {
       const gap = Math.abs(key - top[0]);
-      return gap >= 7 && gap <= 16;
+      // 八度附近（11–13 半音）是同一个人的谐波加倍，不是第二个音区
+      const octaveLike =
+        gap >= VOICE_PROFILE.octaveLikeMinSemitones && gap <= VOICE_PROFILE.octaveLikeMaxSemitones;
+      return (
+        gap >= VOICE_PROFILE.dualRegisterMinGapSemitones &&
+        gap <= VOICE_PROFILE.dualRegisterMaxGapSemitones &&
+        !octaveLike
+      );
     });
     const topShare = top[1] / bucket.midis.length;
     const secondShare = second ? second[1] / bucket.midis.length : 0;
+    // 两个高度要“来回跳”才算双音区交替：旋律在 10 秒内换两句高音也是两个音高簇，
+    // 但轨会在各自段落里连续停留。要求足够多次交替，才能把旋律移动排除掉。
+    let alternations = 0;
+    if (second) {
+      let previous = null;
+      for (const midi of bucket.midis) {
+        const label = Math.abs(midi - top[0]) <= Math.abs(midi - second[0]) ? 0 : 1;
+        if (previous !== null && label !== previous) alternations += 1;
+        previous = label;
+      }
+    }
     const highShare =
       bucket.midis.filter((midi) => 440 * 2 ** ((midi - 69) / 12) >= 220).length / bucket.midis.length;
     const lowShare =
@@ -439,71 +459,35 @@ function buildVocalTimeline(timeline, duration) {
       medianHz,
       topShare,
       secondShare,
+      alternations,
       highShare,
       lowShare,
     });
   }
 
-  // 对唱/合唱里男女声的中位音高会形成两个音区：低音区当男声，高音区当女声
-  const voicedStats = stats.filter((item) => item.medianHz);
-  let maleCenter = 0;
-  let femaleCenter = 0;
-  if (voicedStats.length >= 8) {
-    // 先按 IQR 去掉倍频跳变的离群窗口，再做两簇聚类
-    const raw = voicedStats.map((item) => Math.log2(item.medianHz)).sort((a, b) => a - b);
-    const q1 = raw[Math.floor(raw.length * 0.25)];
-    const q3 = raw[Math.floor(raw.length * 0.75)];
-    const iqr = q3 - q1;
-    const values = raw.filter((value) => value >= q1 - iqr && value <= q3 + iqr);
-    if (values.length >= 8) {
-      let low = values[0];
-      let high = values[values.length - 1];
-      for (let i = 0; i < 8 && high - low > 0; i += 1) {
-        const lowSet = values.filter((value) => Math.abs(value - low) <= Math.abs(value - high));
-        const highSet = values.filter((value) => Math.abs(value - low) > Math.abs(value - high));
-        if (!lowSet.length || !highSet.length) break;
-        low = lowSet.reduce((a, b) => a + b, 0) / lowSet.length;
-        high = highSet.reduce((a, b) => a + b, 0) / highSet.length;
-      }
-      maleCenter = 2 ** low;
-      femaleCenter = 2 ** high;
-    }
-  }
-  const registerGap = maleCenter > 0 ? 12 * Math.log2(femaleCenter / maleCenter) : 0;
-  const splitRegisters = registerGap >= 3 && maleCenter <= 245;
-  const boundary = splitRegisters ? Math.sqrt(maleCenter * femaleCenter) : 0;
-  if (process.env.DEBUG_VOCAL_TIMELINE) {
-    console.error(
-      `[vocal] male=${maleCenter.toFixed(1)} female=${femaleCenter.toFixed(1)} gap=${registerGap.toFixed(2)} split=${splitRegisters}`,
-    );
-  }
-
+  // 逐窗只报“音区”，不报性别：性别是整条轨的属性，逐窗判必然把跨八度的旋律切成两个人。
+  // 边界用音名锚点（见 vocal-construct.mjs），不随曲目移动。
   const windows = stats.map((item) => {
     if (item.type === '无人声') return item;
-    if (item.secondShare >= 0.2 && item.topShare >= 0.2) {
+    if (
+      item.secondShare >= VOICE_PROFILE.dualRegisterMinShare &&
+      item.topShare >= VOICE_PROFILE.dualRegisterMinShare &&
+      item.alternations >= VOICE_PROFILE.dualRegisterMinAlternations
+    ) {
       return {
         start: item.start,
         end: item.end,
-        type: '合唱',
+        type: '双音区交替',
         confidence: round(Math.min(0.9, (item.topShare + item.secondShare) / 2 + 0.2), 2),
         medianHz: round(item.medianHz, 1),
       };
     }
-    let type;
-    if (splitRegisters) {
-      type = item.medianHz < boundary ? '男声' : '女声';
-    } else if (item.highShare >= 0.6 && item.lowShare <= 0.15) {
-      type = '女声';
-    } else if (item.lowShare >= 0.4 && item.highShare <= 0.15) {
-      type = '男声';
-    } else if (item.medianHz <= 200) {
-      // 音高簇不够稳定（清唱、气口多）时按中位音高兜底，落在男声区就直接判男声
-      type = '男声';
-    } else if (item.medianHz >= 240) {
-      type = '女声';
-    } else {
-      type = '中性/未定';
-    }
+    const type =
+      item.medianHz < VOICE_PROFILE.registerLowMaxHz
+        ? '低音区'
+        : item.medianHz < VOICE_PROFILE.registerHighMinHz
+          ? '中音区'
+          : '高音区';
     return {
       start: item.start,
       end: item.end,
@@ -528,19 +512,57 @@ function buildVocalTimeline(timeline, duration) {
 }
 
 /**
- * 取时间线里占主导的人声类型，占比不足 60% 时返回 null（对唱、合唱这类交替的不做统一判定）。
+ * 音高稳定段占比：在 ±50 音分（四分之一音，音乐上“同一个音”的容差）内连续保持
+ * ≥sustainMinSec 的有声时长，占全部有声时长的比例。
+ * 演唱的乐句会把一个音撑住若干拍，说唱的每个音节只有一两帧、音高一直在动。
+ * 注意不能用“有声/无声”来分句：帧长 128 ms 里本来就装着音节，轨迹几乎不会掉下去。
  */
-function dominantVocalType(timeline) {
-  if (!Array.isArray(timeline) || !timeline.length) return null;
-  const totals = new Map();
-  for (const item of timeline) {
-    if (!item || item.type === '无人声') continue;
-    totals.set(item.type, (totals.get(item.type) || 0) + (item.end - item.start));
+function measureStableShare(timeline) {
+  const points = Array.isArray(timeline) ? timeline : [];
+  if (points.length < 2) return { voicedSec: 0, stableShare: 0, frameSec: 0 };
+  const frameSec = (points[points.length - 1].time - points[0].time) / (points.length - 1);
+  if (!(frameSec > 0)) return { voicedSec: 0, stableShare: 0, frameSec: 0 };
+  const TOLERANCE_SEMITONES = VOICE_PROFILE.stableToleranceSemitones;
+  let voicedSec = 0;
+  let stableSec = 0;
+  let runStart = -1;
+  let sum = 0;
+  let count = 0;
+  const closeRun = (endIndex) => {
+    if (runStart < 0) return;
+    const seconds = (endIndex - runStart + 1) * frameSec;
+    if (seconds >= VOICE_PROFILE.sustainMinSec) stableSec += seconds;
+    runStart = -1;
+    sum = 0;
+    count = 0;
+  };
+  for (let i = 0; i < points.length; i += 1) {
+    const point = points[i];
+    if (!point.voiced || !(point.frequency > 0)) {
+      closeRun(i - 1);
+      continue;
+    }
+    voicedSec += frameSec;
+    const midi = 69 + 12 * Math.log2(point.frequency / 440);
+    if (runStart < 0) {
+      runStart = i;
+      sum = midi;
+      count = 1;
+      continue;
+    }
+    const reference = sum / count;
+    if (Math.abs(midi - reference) <= TOLERANCE_SEMITONES) {
+      sum += midi;
+      count += 1;
+    } else {
+      closeRun(i - 1);
+      runStart = i;
+      sum = midi;
+      count = 1;
+    }
   }
-  const total = [...totals.values()].reduce((a, b) => a + b, 0);
-  if (!total) return null;
-  const [type, duration] = [...totals.entries()].sort((a, b) => b[1] - a[1])[0];
-  return duration / total >= 0.6 ? type : null;
+  closeRun(points.length - 1);
+  return { voicedSec, stableShare: voicedSec > 0 ? stableSec / voicedSec : 0, frameSec };
 }
 
 /**
@@ -605,31 +627,77 @@ function buildVocalProfile(analysis, stemInstruments = null) {
   }
 
   const medianMidi = 69 + 12 * Math.log2(Math.max(medianHz, 1) / 440);
-  const timeline = buildVocalTimeline(pitch.timeline || [], analysis.duration);
-  // 时间线里某一类占主导时以它为准，否则退回中位音高判定
-  const gender =
-    dominantVocalType(timeline) || (medianHz < 165 ? '男声' : medianHz > 215 ? '女声' : '中性/未定');
+  const sustain = measureStableShare(pitch.timeline || []);
+  const spoken = sustain.voicedSec > 0 && sustain.stableShare < VOICE_PROFILE.spokenMaxStableShare;
+  // 说唱/念白里音高轨迹由辅音和鼓点串音主导，逐窗音区与声部结论都没有意义
+  const timeline = spoken ? null : buildVocalTimeline(pitch.timeline || [], analysis.duration);
   const harmonicRatio = analysis.timbre ? analysis.timbre.harmonicRatio || 0 : 0;
   const breathiness = Math.max(0, Math.min(1, 1 - harmonicRatio));
   const breathLabel = breathiness >= 0.6 ? '明显' : breathiness >= 0.35 ? '轻微' : '偏少';
 
-  // 先按音高清晰度筛掉换气、噪声和倍频帧，再取 2%–98% 分位
+  // 先按音高清晰度筛掉换气、噪声和倍频帧，再取构念表里的分位点
   const selected = selectVoicedByClarity(voiced);
   const midiValues = selected
     .map((point) => 69 + 12 * Math.log2(point.frequency / 440))
     .sort((a, b) => a - b);
-  const lowMidi = midiValues[Math.max(0, Math.floor(midiValues.length * 0.02))];
-  const highMidi = midiValues[Math.min(midiValues.length - 1, Math.floor(midiValues.length * 0.98))];
+  const lowMidi = midiValues[Math.max(0, Math.floor(midiValues.length * VOICE_PROFILE.rangePercentile))];
+  const highMidi =
+    midiValues[Math.min(midiValues.length - 1, Math.floor(midiValues.length * (1 - VOICE_PROFILE.rangePercentile)))];
   const pitchRange = {
     low: noteFromMidi(lowMidi),
     high: noteFromMidi(highMidi),
     semitones: Math.round(highMidi - lowMidi),
   };
 
+  // 声部是整条轨的属性，只判一次：看音区下限落在哪个区。
+  // 阈值、分位点、重叠区全部来自 vocal-construct.mjs，重叠区一律未定，不硬判。
+  const floorMidi = midiValues[Math.floor(midiValues.length * VOICE_PROFILE.floorPercentile)];
+  const floorHz = 440 * 2 ** ((floorMidi - 69) / 12);
+  let gender = '中性/未定';
+  if (spoken) {
+    gender = '中性/未定';
+  } else if (floorHz < VOICE_PROFILE.maleFloorMaxHz) gender = '男声';
+  else if (floorHz > VOICE_PROFILE.femaleFloorMinHz) gender = '女声';
+  // 双音区交替覆盖过半窗口时，floor 只反映较低的那个声部，单一结论不成立
+  const dualSeconds = (timeline || []).reduce(
+    (sum, item) => (item.type === '双音区交替' ? sum + (item.end - item.start) : sum),
+    0,
+  );
+  const voicedSeconds = (timeline || []).reduce(
+    (sum, item) => (item.type === '无人声' ? sum : sum + (item.end - item.start)),
+    0,
+  );
+  const dualRegisterShare = voicedSeconds > 0 ? dualSeconds / voicedSeconds : 0;
+  if (gender !== '中性/未定' && dualRegisterShare >= VOICE_PROFILE.dualRegisterUndecidedShare) {
+    gender = '中性/未定';
+  }
+  const genderEvidence = {
+    floorHz: round(floorHz, 1),
+    floorNote: noteFromMidi(floorMidi),
+    floorPercentile: VOICE_PROFILE.floorPercentile,
+    medianHz: round(medianHz, 1),
+    pitchRange: `${pitchRange.low}–${pitchRange.high}`,
+    thresholds: {
+      maleFloorMaxHz: VOICE_PROFILE.maleFloorMaxHz,
+      femaleFloorMinHz: VOICE_PROFILE.femaleFloorMinHz,
+    },
+    dualRegisterShare: round(dualRegisterShare, 2),
+    stableShare: round(sustain.stableShare, 2),
+    style: spoken ? 'rap/spoken' : 'sung',
+    profileRev: VOICE_PROFILE_VER,
+    verdict: gender,
+  };
+
   return {
     available: true,
     durationSec: round(analysis.duration, 1),
     gender,
+    genderEvidence,
+    style: spoken ? '说唱/念白' : '演唱',
+    // 说唱/念白命中时，音区时间线与声部结论都不成立，直接说明原因
+    reason: spoken
+      ? `这条轨更像说唱/念白（音高稳定段仅占 ${(sustain.stableShare * 100).toFixed(0)}%），音区与声部判据不适用`
+      : null,
     medianHz: round(medianHz, 1),
     medianNote: noteFromMidi(medianMidi),
     pitchRange,
@@ -641,6 +709,104 @@ function buildVocalProfile(analysis, stemInstruments = null) {
     dynamicRangeDb: round(analysis.loudness ? analysis.loudness.dynamicRangeDb : null, 1),
     emotion: analysis.emotion ? analysis.emotion.primary : null,
   };
+}
+
+/**
+ * 从视频简介里挑歌词。
+ * 平台简介常贴着完整歌词（比 ASR 准，且免费），但也会混进标题党、制作信息、剧情大意。
+ * 有「歌词:」标记就只取标记之后；没有标记时要求至少 8 行才认——
+ * 一两段介绍文案很容易凑出 4 行，那不是歌词。
+ */
+function parseDescriptionLyrics(text) {
+  if (!text || typeof text !== 'string') return [];
+  const raw = text.split(/\r?\n/);
+  let startIndex = -1;
+  for (let i = 0; i < raw.length; i += 1) {
+    if (/^\s*歌\s*词\s*[:：]?/.test(raw[i])) {
+      startIndex = i;
+      break;
+    }
+  }
+  const hasMarker = startIndex >= 0;
+  const body = hasMarker ? raw.slice(startIndex) : raw;
+  const lines = body
+    .map((line) => line.replace(/^\s*歌\s*词\s*[:：]?\s*/, '').replace(/#\S+/g, '').trim())
+    .filter((line) => {
+      if (!line) return false;
+      if (/https?:\/\//i.test(line)) return false;
+      // 制作/信息行：歌名、作词、编曲、制作、结构、大意……
+      if (/^(歌名|曲名|作词|作曲|编曲|混音|母带|制作|演唱|歌手|策划|视频|剪辑|封面|字幕|原曲|调教|出品|结构|大意|简介|说明|监制|和声|版权)[^:：]{0,6}[:：]/.test(line)) {
+        return false;
+      }
+      const chinese = (line.match(/[\u4e00-\u9fa5]/g) || []).length;
+      return chinese >= 4;
+    })
+    .map((line) => line.replace(/^[-•·\d.、\s]+/, '').trim())
+    .filter(Boolean);
+  if (!hasMarker && lines.length < 8) return [];
+  return lines.length >= 4 ? lines : [];
+}
+
+/** 字符多重集重合度：ASR 文本常有同音错字（电量/点亮），按字比重合度比按字符串相等稳 */
+function textOverlap(a, b) {
+  const bag = (value) => {
+    const map = new Map();
+    for (const ch of String(value || '').replace(/[\s\p{P}]/gu, '')) {
+      map.set(ch, (map.get(ch) || 0) + 1);
+    }
+    return map;
+  };
+  const left = bag(a);
+  const right = bag(b);
+  let hit = 0;
+  let leftTotal = 0;
+  let rightTotal = 0;
+  for (const [ch, count] of left) {
+    leftTotal += count;
+    hit += Math.min(count, right.get(ch) || 0);
+  }
+  for (const count of right.values()) rightTotal += count;
+  return hit / Math.max(1, Math.max(leftTotal, rightTotal));
+}
+
+/**
+ * 已知歌词（简介）没有时间轴，用 ASR 句子的起点给它配时间。
+ * 只在前方若干句里按文字重合度找，保持顺序单调，找不到就退回比例位置。
+ */
+function lrcFromKnownLyrics(lines, segments) {
+  const usable = segments.filter((segment) => Number.isFinite(segment.start));
+  if (!usable.length) return '';
+  const stamp = (seconds) => {
+    const s = Math.max(0, Number(seconds) || 0);
+    const minutes = Math.floor(s / 60);
+    const rest = (s % 60).toFixed(2).padStart(5, '0');
+    return `[${String(minutes).padStart(2, '0')}:${rest}]`;
+  };
+  const out = [];
+  let cursor = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    let bestIndex = -1;
+    let bestScore = 0;
+    const limit = Math.min(usable.length, cursor + 6);
+    for (let j = cursor; j < limit; j += 1) {
+      const score = textOverlap(line, usable[j].text);
+      if (score > bestScore) {
+        bestScore = score;
+        bestIndex = j;
+      }
+    }
+    if (bestIndex < 0) {
+      bestIndex = Math.min(usable.length - 1, Math.round((i / Math.max(1, lines.length)) * usable.length));
+    }
+    out.push(`${stamp(usable[bestIndex].start)}${line}`);
+    // 一句 ASR 往往盖住两三行歌词，这种情况允许共用同一句；
+    // 否则前进一格，避免两句不同段落被压到同一个时间点
+    const segChars = String(usable[bestIndex].text || '').replace(/[\s\p{P}]/gu, '').length;
+    const lineChars = line.replace(/[\s\p{P}]/gu, '').length;
+    cursor = segChars > lineChars * 1.8 ? bestIndex : Math.min(usable.length - 1, bestIndex + 1);
+  }
+  return out.join('\n');
 }
 
 function segmentsToLRC(segments) {
@@ -880,6 +1046,8 @@ export async function analyzeBuffer({
   instruments = true,
   vocal = false,
   vocalSource = 'auto',
+  lyricsText = '',
+  subtitleLrc = '',
   options = {},
 }) {
   if (!buffer || !buffer.length) throw new Error('音频为空');
@@ -917,7 +1085,16 @@ export async function analyzeBuffer({
     let asrResult = null;
     let lyricsLookup = null;
 
-    // 没有用户提供的 LRC 时，先尝试在线歌词库，命中就直接用准确歌词
+    // 视频自带的人工字幕轨：文本与时间轴都是现成的，比任何识别都可靠
+    if (!alignment && subtitleLrc && String(subtitleLrc).trim()) {
+      alignment = alignLyrics(analysis, parseLRC(subtitleLrc));
+      if (alignment) {
+        alignment.source = 'subtitles';
+        lyricsLookup = { matched: true, provider: 'subtitle-track' };
+      }
+    }
+
+    // 没有歌词来源时，再尝试在线歌词库
     if (!alignment) {
       try {
         const found = await lookupLyrics({ title, artist, filename, duration: analysis.duration });
@@ -944,10 +1121,23 @@ export async function analyzeBuffer({
     }
 
     if (!alignment && asr) {
+      // 简介里的歌词比 ASR 准（省下的都是“电量听成点亮”这类同音错字），
+      // 但它没有时间轴：用 ASR 的句子起点给它配时间，文字一个都不改。
+      const knownLines = parseDescriptionLyrics(lyricsText);
       try {
         asrResult = await transcribeAudio(asrBuffer, asrFilename, asrUrl);
-        if (Array.isArray(asrResult.segments) && asrResult.segments.length) {
-          const lrcText = segmentsToLRC(asrResult.segments);
+        const asrSegments = Array.isArray(asrResult.segments) ? asrResult.segments : [];
+        if (knownLines.length >= 4 && asrSegments.length) {
+          const knownLrc = lrcFromKnownLyrics(knownLines, asrSegments);
+          alignment = knownLrc ? alignLyrics(analysis, parseLRC(knownLrc)) : null;
+          if (alignment) {
+            alignment.source = 'description';
+            alignment.note = `歌词取自视频简介（${knownLines.length} 行），时间轴由 ASR 配`;
+            lyricsLookup = { matched: true, provider: 'video-description', lines: knownLines.length };
+          }
+        }
+        if (!alignment && asrSegments.length) {
+          const lrcText = segmentsToLRC(asrSegments);
           alignment = alignLyrics(analysis, parseLRC(lrcText));
           if (alignment) {
             alignment.source = 'asr';
@@ -1043,7 +1233,11 @@ export async function analyzeBuffer({
         } else {
           const vocalFile = await extractVocals(asrBuffer, asrFilename);
           const vocalAudio = decodeWav(Buffer.from(vocalFile.audioBase64, 'base64'));
-          const vocalAnalysis = analyzeChannelData(vocalAudio.pcm, vocalAudio.sampleRate, analysisOptions);
+          // 人声轨单独开子八度修正：干声的二次谐波强，不修会把一个人读成两个声部
+          const vocalAnalysis = analyzeChannelData(vocalAudio.pcm, vocalAudio.sampleRate, {
+            ...analysisOptions,
+            octaveFold: true,
+          });
           analysis.vocal = {
             ...buildVocalProfile(vocalAnalysis, vocalFile.stemInstruments || null),
             source: 'separated',
@@ -1125,14 +1319,19 @@ function buildText(result) {
       const vibrato = v.vibrato
         ? ` · 颤音 ${v.vibrato.rateHz} Hz/${v.vibrato.depthCents} 音分（${v.vibrato.label}）`
         : ' · 颤音不明显';
+      const floorText = v.genderEvidence
+        ? ` · 音区下限 ${v.genderEvidence.floorNote}（${v.genderEvidence.floorHz} Hz）`
+        : '';
+      const styleText = v.style ? ` · ${v.style}` : '';
       lines.push(
-        `人声：${v.gender} · 平均 ${v.medianNote}（${v.medianHz} Hz）${range}${vibrato} · 气声${v.breathLabel}`,
+        `人声：${v.gender}${styleText}${floorText} · 平均 ${v.medianNote}（${v.medianHz} Hz）${range}${vibrato} · 气声${v.breathLabel}`,
       );
+      if (v.reason) lines.push(`人声判据：${v.reason}`);
       if (Array.isArray(v.timeline)) {
         const items = v.timeline
           .filter((window) => window.type !== '无人声')
           .map((window) => `${fmtDuration(window.start)}–${fmtDuration(window.end)} ${window.type}`);
-        if (items.length) lines.push(`人声时间线：${items.join('；')}`);
+        if (items.length) lines.push(`音区时间线：${items.join('；')}`);
       }
     } else if (v.error) {
       lines.push(`人声：分离失败（${v.error}）`);
@@ -1163,7 +1362,11 @@ function buildText(result) {
         ? 'ASR 识别'
         : result.lyrics.source === 'lrclib'
           ? '在线歌词库'
-          : 'LRC';
+          : result.lyrics.source === 'subtitles'
+            ? '视频字幕轨'
+            : result.lyrics.source === 'description'
+              ? '视频简介（时间轴由 ASR 配）'
+              : 'LRC';
     lines.push(
       `歌词：${source}，${result.lyrics.lineCount} 句，${Math.round(result.lyrics.matchedLineRatio * 100)}% 匹配到旋律`,
     );

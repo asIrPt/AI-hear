@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.6.0**
+> 当前版本：**0.6.2**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -12,7 +12,7 @@
 - **调性**：12 音级色谱 + Krumhansl-Schmuckler 轮廓，输出大小调、置信度与候选
 - **音色**：频谱质心、滚降、平坦度、带宽、频谱通量、过零率、谐波能量比、奇偶谐波比
 - **乐器推测**：结合频谱分布、谐波结构、起音瞬态与持续音特征，推测钢琴、吉他、弦乐、贝斯、管乐、合成器、鼓/打击乐等主要乐器及候选；ASR 服务可用时改用 AudioSet AST 模型按 10 秒逐段识别，输出“0:10–0:20 笛子/长笛”这样的乐器时间线，避免整曲平均把中段乐器冲淡。分轨默认用 `htdemucs_6s` 额外拆出吉他/钢琴两轨，减少“吉他听成钢琴”；分轨不可用时会退回整曲分类，此时 `instrumentTimelineSource=ast-whole`，摘要里会写「整曲分类：分轨不可用」
-- **人声分析**：`vocal: true` 时用 Demucs 分离人声轨，单独分析推测性别、音域、平均音高、颤音、气声比例与演唱情感，并按时间窗输出“男声/女声/合唱”人声时间线；对唱/合唱会自动识别两个音区，低音区判男声、高音区判女声，同一窗口出现两个相距 7–16 半音的音高簇则判合唱；音高簇不够稳定时（清唱、气口多）按窗口中位音高兜底，≤200 Hz 判男声、≥240 Hz 判女声。识别到清唱（人声轨能量长期占主导）时自动跳过乐器结论，并直接用原音频分析，避免分离损伤气息与颤音。纯音乐会被判定为“未检测到明显人声”
+- **人声分析**：`vocal: true` 时用 Demucs 分离人声轨，单独分析性别、音域、平均音高、颤音、气声比例与演唱情感，并按 10 秒窗给出**音区时间线**（低音区 / 中音区 / 高音区 / 双音区交替）。性别是整条轨的属性，只判一次：看音区 5% 分位（稳定唱到的最低音）落在哪——< 150 Hz（≈D3，男高音常用最低音 C3 上方一个半音）判男声，> 195 Hz（≈G3，女低音常用最低音 E3 上方约三个半音）判女声，中间的 150–195 Hz 是两性重叠区，一律输出“中性/未定”；双音区交替覆盖过半窗口时同样未定（此时下限只反映较低的那个声部）。音区边界用音名锚点 A3 = 220 Hz、A4 = 440 Hz，不随曲目移动。“双音区交替”只说明这里有两个高度在来回切换，不声称两个人在唱——单靠基频分不出对唱与旋律在两个和弦音之间往返。分位点、阈值、音区边界都登记在 `integrations/server/vocal-construct.mjs` 的构念表里，`rev` 随结果输出，改数字必须升 rev。若音高稳定段（±50 音分内保持 ≥0.3 秒）占比不到一半，判为**说唱/念白**：此时音高轨迹由辅音和鼓点串音主导，音区时间线与声部结论都不输出，只报 `style: "说唱/念白"` 和原因。分离出的人声轨若被 AST 判成弦乐/管乐/钢琴等持续音乐器，会输出“未检测到明显人声（人声轨更像弦乐）”并附 `likelyInstrument`；清唱会跳过乐器结论直接用原音频分析，`vocal_source=mix|original` 可强制来源。结论带 `genderEvidence`（下限音名与 Hz、分位点、阈值、双音区占比、判据版本）。纯音乐会直接判成“未检测到明显人声”
 - **频谱走势**：按时间窗计算频谱质心与高频能量曲线，输出趋势、波动、峰值位置和归一化签名；签名按各自均值归一化，适合区分平均值相同但走势不同的变奏
 - **旋律走向**：音高轮廓、级进/跳进比例、音程分布、音符密度
 - **和声走向**：和弦识别、罗马数字进行（如 `I → V → vi → IV`）、调内/变化音比例
@@ -20,6 +20,7 @@
 - **情感推断**：愉悦度、唤醒度、紧张度、温暖度，以及欢快明亮/温柔抒情/忧郁感伤等倾向；头名与次名差距小于 8 分时视为并列，文本里同时给出两个标签（`ambiguous=true`）
 - **歌词对齐**：解析 LRC，逐句对齐旋律、和弦、响度
 - **格式支持**：WAV、SILK（QQ/微信语音）内置解码；MP3/OGG/FLAC/M4A/AMR 等音频和 MP4/MOV/MKV/WEBM 等视频容器通过 ffmpeg 解码（视频自动抽音轨）
+- **链接直听**：给一个 URL 就能听——直链自己下载，B站/YouTube/抖音等页面交给 yt-dlp 解析出音频再分析（`/analyze` 传 `url`，MCP 工具传 `url`）
 
 ## 仓库结构
 
@@ -35,7 +36,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.6.0）
+├─ VERSION                  # 仓库版本（0.6.2）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -64,6 +65,7 @@ ai-hear/
 | Mirai 适配器 | JDK 17、Gradle 7.6.x |
 | ZeroBot 适配器 | Go 1.21+ |
 | 非 WAV/SILK 音频 | ffmpeg |
+| 用链接分析平台页面 | yt-dlp（可选，直链不需要） |
 
 ## 一键安装（AI / 脚本）
 
@@ -113,7 +115,7 @@ docker compose up -d
 curl.exe http://127.0.0.1:8787/health
 ```
 
-镜像内置 ffmpeg 和 `silk-wasm`，MP3 / OGG / WAV / SILK 都可以直接分析。
+镜像内置 ffmpeg 和 `silk-wasm`，MP3 / OGG / WAV / SILK 都可以直接分析。镜像里没有 yt-dlp，所以直链可用、平台页面链接不可用；需要的话在镜像里装一份（例如把 `yt-dlp_linux` 放到 `/usr/local/bin`，服务会从 PATH 找到它）。
 
 ### 本地 ASR + 歌词对齐 + 乐器时间线
 
@@ -221,7 +223,7 @@ node setup.mjs
 - **真实曲目夹具**：`node scripts/compare-fixture.mjs --a <A> --b <B>` 走 `analyze-core` + `compare-core`，不经过 8787。默认断言质心绝对表示上存在一个 `decidable` 交接、时间落在 104 ± 10、方向 `b→a`、incoming 段 `censored: end`、且 `mean/mde ≥ 1.5`。断言的是结构量（时间、方向、截断、效应比），不是 `high/low` 标签或换手总数——分类留给消费方按用途选（严格用 high，看趋势用 decidable）。
 - **HTTP 端点**：`POST /compare`，body 为 `{ "a": { "audioBase64": "...", "filename": "a.mp3" }, "b": { ... } }`，返回 `{ ok, version, result }`。服务侧自己跑测量（不跑 ASR / 分轨）再比，所以非 MCP 的 bot 适配器可以直接调；MCP 的 `compare_tracks` 也是转发到这个端点，两边只有一套实现。`/analyze` 的 `full` 与 `compact` 现在都带 `windows` 逐窗时间线，响度构念不会再因为入口不同而降级。
 
-`analyze_music` 支持 `file_path`、可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`（`auto` / `mix` / `original`）、`image`（默认 false）。`detail` 默认 `minimal`：只回文件时长、调性、BPM、音色标签、主乐器、人声概要、情感四维与标签（约 1 KB，几百 token）；`compact` 才带逐窗时间线、乐器时间线与频谱曲线，`full` 返回完整字段。传 `image: true` 会额外返回一张 1000×500 的频谱图（JPEG，约 200 KB），比逐窗 JSON 便宜得多；没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标；清唱会自动改用原音频并跳过乐器结论。
+`analyze_music` 支持 `file_path`，也可以改传 `url`（直链或 B站/YouTube/抖音页面，服务端自己抓音频，页面需要 yt-dlp）；另有可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`（`auto` / `mix` / `original`）、`image`（默认 false）。`detail` 默认 `minimal`：只回文件时长、调性、BPM、音色标签、主乐器、人声概要、情感四维与标签（约 1 KB，几百 token）；`compact` 才带逐窗时间线、乐器时间线与频谱曲线，`full` 返回完整字段。传 `image: true` 会额外返回一张 1000×500 的频谱图（JPEG，约 200 KB），比逐窗 JSON 便宜得多；没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标；清唱会自动改用原音频并跳过乐器结论。
 
 `query_analysis` 按秒取细节：`file_path`、`start`、`end`（单次最多 120 秒）、可选 `asr` / `vocal`（首次分析时是否开启）、`sections`（`windows` / `instruments` / `curve` / `lyrics` / `emotion`）。同一文件首次调用会跑一次分析并在进程内缓存（按路径+大小+修改时间），后续查询不再重算，返回只包含该时间段的窗口、乐器段、曲线点和歌词句，通常几百字节。这样整首逐窗数据不必每次都进对话。
 
@@ -259,7 +261,7 @@ node trae-plugin/setup.mjs
 
 工具：
 
-- `analyze_music`：参数 `file_path`，可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`（默认 `compact`）、`vocal`（默认 false）、`vocal_source`
+- `analyze_music`：参数 `file_path` 或 `url`（二选一，`url` 为直链或平台页面），可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`（默认 `compact`）、`vocal`（默认 false）、`vocal_source`
 - `music_analyzer_health`：检查 ffmpeg / Node 状态
 
 ASR 服务启动后，插件会在没有 LRC 时自动识别歌词并逐句对齐；未启动时仍会返回音乐分析，只是没有歌词。
@@ -312,7 +314,7 @@ node integrations/workbuddy/setup.mjs
 
 保存后重启 WorkBuddy 或刷新 MCP，就能在对话里让它分析本地音频：
 
-- `analyze_music`：参数 `file_path`，可选 `lrc_path`、`asr`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`
+- `analyze_music`：参数 `file_path`（或 `url`），可选 `lrc_path`、`asr`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`
 - `music_analyzer_health`：检查分析服务
 - `music_analyzer_start`：本机后台启动分析服务
 
@@ -381,7 +383,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.6.0","ffmpeg":true}
+{"ok":true,"version":"0.6.2","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -422,7 +424,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.6.0","ffmpeg":true}
+{"ok":true,"version":"0.6.2","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -432,6 +434,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ```json
 {
   "audioBase64": "....",
+  "url": "https://www.bilibili.com/video/BV1xx411c7mD",
   "filename": "song.mp3",
   "lrc": "[00:12.34]第一句\n[00:16.20]第二句",
   "options": {
@@ -443,8 +446,9 @@ node analyze.mjs song.mp3 --lrc song.lrc
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
-| `audioBase64` | 是 | 音频的 Base64 |
-| `filename` | 否 | 用于判断格式，SILK/WAV 会按内容检测 |
+| `audioBase64` | 与 `url` 二选一 | 音频的 Base64 |
+| `url` | 与 `audioBase64` 二选一 | 媒体直链，或 B站/YouTube/抖音等页面链接；服务端自己抓音频再分析 |
+| `filename` | 否 | 用于判断格式，SILK/WAV 会按内容检测；传 `url` 时默认用链接里的文件名 |
 | `lrc` | 否 | LRC 文本，传入后自动做歌词对齐 |
 | `title` / `artist` | 否 | 歌名与歌手；用于在线歌词库匹配，不填则从文件名解析 |
 | `asr` | 否 | `true` 时在没有 LRC 的情况下使用 ASR |
@@ -476,7 +480,32 @@ node analyze.mjs song.mp3 --lrc song.lrc
 }
 ```
 
-`text` 适合直接发到聊天窗口；`result` 适合交给 LLM 或进一步处理。
+`text` 适合直接发到聊天窗口；`result` 适合交给 LLM 或进一步处理。传 `url` 时响应多一个 `source`：`{"url":"...","via":"direct"}` 或 `{"via":"yt-dlp 2026.12.12"}`，用来区分走的是直链还是平台解析。
+
+#### 用链接分析（`url`）
+
+直链（`.mp3/.mp4/.m4a/...` 或返回 `audio/*`、`video/*` 的地址）由服务自己下载，不需要额外依赖；平台页面（B站、YouTube、抖音等）交给 `yt-dlp` 解析成音频再分析。
+
+```bash
+# 直链
+curl -s http://127.0.0.1:8787/analyze -H 'content-type: application/json' \
+  -d '{"url":"https://example.com/song.mp3","detail":"compact"}'
+
+# 平台页面（需要 yt-dlp）
+curl -s http://127.0.0.1:8787/analyze -H 'content-type: application/json' \
+  -d '{"url":"https://www.bilibili.com/video/BV1xx411c7mD","asr":true,"vocal":true}'
+```
+
+装 yt-dlp：`pip install yt-dlp`（`node integrations/asr/setup.mjs --backend whisper` 会顺带装进 `integrations/asr/.venv`，服务会自动找到）或 `winget install yt-dlp`；也可用 `YT_DLP` 指定可执行文件路径。抓链接时会顺手读平台元数据：**简介里如果贴了歌词，就用简介的文字、只让 ASR 配时间轴**——同音错字（“电量”听成“点亮”）一个都不会有，歌名/歌手也一并拿去做在线歌词库匹配。相关环境变量：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `AI_HEAR_URL_LIMIT_MB` | `40` | 下载上限，与媒体上限一致 |
+| `AI_HEAR_URL_TIMEOUT` | `180` | 下载/解析超时秒数 |
+| `YT_DLP` | 自动探测 | yt-dlp 可执行文件路径 |
+| `AI_HEAR_ALLOW_PRIVATE_URL` | 未设置 | 设为 `1` 才允许抓本机/内网地址（默认拒绝，防 SSRF） |
+
+歌词的取用顺序是：`lrc` 参数 → **视频自带的人工字幕轨**（文本与时间轴都现成，`lyrics.source = "subtitles"`）→ 在线歌词库 → 视频简介里的歌词（文字取自简介，时间轴由 ASR 配，`lyrics.source = "description"`）→ ASR 全文识别。抓链接时用 `yt-dlp --write-subs` 只取人工字幕，不取平台自动字幕（那也是 ASR 产物，不比本地识别强）。
 
 ### Node 调用示例
 
@@ -740,18 +769,18 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.6.0**，见根目录 `VERSION`。
+当前仓库版本 **0.6.2**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.6.0
-- `integrations/server/package.json`：0.6.0
-- `integrations/asr`：0.6.0
-- Koishi / Discord / Telegram / WeChat 适配器：0.6.0
-- Mirai 插件描述：0.6.0
-- `integrations/deepseek-harness`：0.6.0
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.0
-- `integrations/workbuddy`：0.6.0
-- `trae-plugin`：0.6.0
-- `manifest.json` / `AGENTS.md`：0.6.0
+- `package.json`（分析内核）：0.6.2
+- `integrations/server/package.json`：0.6.2
+- `integrations/asr`：0.6.2
+- Koishi / Discord / Telegram / WeChat 适配器：0.6.2
+- Mirai 插件描述：0.6.2
+- `integrations/deepseek-harness`：0.6.2
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.2
+- `integrations/workbuddy`：0.6.2
+- `trae-plugin`：0.6.2
+- `manifest.json` / `AGENTS.md`：0.6.2
 
 ## 已知限制
 
@@ -761,7 +790,8 @@ $env:SILK_SAMPLE_RATE = "16000"
 - LRC 对齐是逐句时间窗对齐，不是逐字强制对齐。
 - SILK 头不携带采样率，默认 24000Hz；特殊样本需要手动指定。
 - 分析服务是单进程同步计算，个人 bot 够用；高并发建议多实例或加队列。
-- 视频只支持**直链或文件本身**（如 `.mp4` 地址），不支持 B 站/YouTube 等网页链接；大视频建议先 `ffmpeg -i in.mp4 -vn -ac 1 -ar 44100 out.wav` 再分析。
+- **说唱 / 念白目前不支持声部判定**：音高稳定段占比低于一半时会判成 `style: "说唱/念白"`，此时性别输出“中性/未定”、不出音区时间线，因为音高轨迹由辅音和鼓点串音主导，按音区判性别必然错（实测把一首男声说唱读成女声，音区下限被抬高了一个八度）。同样是这类素材，ASR 识别率也很低：快速中英文说唱几乎每句都会被标（?），语言自动检测还可能被开头的几句外语带走。
+- 视频支持**直链**与**平台页面**（B站/YouTube/抖音等，需要 yt-dlp，且受站点登录态与地区限制）；硬字幕（烧在画面里的字）不做 OCR，取词只到人工字幕轨、简介歌词和 ASR 为止。大视频建议先 `ffmpeg -i in.mp4 -vn -ac 1 -ar 44100 out.wav` 再分析。
 - 分析服务和 ASR 服务的媒体上限都是 40MB；视频通常远大于音频，超出时先提取音轨。
 - 服务默认只监听 `127.0.0.1`。如果要暴露到公网，请加认证、限流和反向代理。
 - Mirai / ZeroBot 适配器在本机没有对应构建环境，未做实际编译验证；构建时如遇 SDK 版本差异，按错误提示微调依赖版本。

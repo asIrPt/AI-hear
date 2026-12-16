@@ -3,7 +3,7 @@
  *
  * 通过 DeepSeek Harness 0.2.2-rc.5 内置的 @deepseek-ai/dsh-mcp-manager 以 stdio 方式接入。
  * 工具：
- *   analyze_music          分析本地音频/视频文件（可带 LRC）
+ *   analyze_music          分析本地音频/视频文件（可带 LRC），或传 url 让服务抓取
  *   music_analyzer_health  检查分析服务
  *   music_analyzer_start   在本机启动分析服务
  *
@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.6.0';
+const VERSION = '0.6.2';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -94,7 +94,7 @@ function spectrogramUrl(endpoint) {
     : `${value}/spectrogram`;
 }
 
-async function fetchSpectrogram(buffer, filename, endpoint, width = 1000, height = 500) {
+async function fetchSpectrogram(source, endpoint, width = 1000, height = 500) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 120000);
   try {
@@ -102,7 +102,11 @@ async function fetchSpectrogram(buffer, filename, endpoint, width = 1000, height
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       signal: controller.signal,
-      body: JSON.stringify({ audioBase64: buffer.toString('base64'), filename, width, height }),
+      body: JSON.stringify(
+        source.url
+          ? { url: source.url, width, height }
+          : { audioBase64: source.buffer.toString('base64'), filename: source.filename, width, height },
+      ),
     });
     const data = await response.json();
     if (!data.ok) throw new Error(data.error || '频谱图服务返回异常');
@@ -132,15 +136,21 @@ function cachePut(key, value) {
   ANALYSIS_CACHE.set(key, value);
 }
 
-async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, title = '', artist = '', detail = 'compact', vocal = false, vocalSource = 'auto') {
-  const absolute = path.resolve(filePath);
-  const stat = await fs.stat(absolute).catch(() => null);
-  if (!stat || !stat.isFile()) throw new Error(`媒体文件不存在：${absolute}`);
-  if (stat.size > MAX_FILE_BYTES) {
-    throw new Error(`媒体文件过大（上限 ${Math.round(MAX_FILE_BYTES / 1024 / 1024)}MB）：${absolute}`);
+async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, title = '', artist = '', detail = 'compact', vocal = false, vocalSource = 'auto', mediaUrl = '') {
+  const link = (mediaUrl || '').trim();
+  let buffer = null;
+  let filename = '';
+  if (!link) {
+    const absolute = path.resolve(filePath);
+    const stat = await fs.stat(absolute).catch(() => null);
+    if (!stat || !stat.isFile()) throw new Error(`媒体文件不存在：${absolute}`);
+    if (stat.size > MAX_FILE_BYTES) {
+      throw new Error(`媒体文件过大（上限 ${Math.round(MAX_FILE_BYTES / 1024 / 1024)}MB）：${absolute}`);
+    }
+    buffer = await fs.readFile(absolute);
+    filename = path.basename(absolute);
   }
 
-  const buffer = await fs.readFile(absolute);
   let lrc = '';
   if (lrcPath) {
     const absoluteLrc = path.resolve(lrcPath);
@@ -149,24 +159,24 @@ async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, titl
     });
   }
 
-  const url = endpoint || DEFAULT_ENDPOINT;
-  const health = await ensureService(url);
+  const target = endpoint || DEFAULT_ENDPOINT;
+  const health = await ensureService(target);
   if (!health) {
     throw new Error(
-      `分析服务不可用：${url}。请先调用 music_analyzer_start，或运行 docker compose up -d / node integrations/server/server.mjs`,
+      `分析服务不可用：${target}。请先调用 music_analyzer_start，或运行 docker compose up -d / node integrations/server/server.mjs`,
     );
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 300000);
+  // 平台页面要等 yt-dlp 解析，比本地文件慢，超时放宽
+  const timer = setTimeout(() => controller.abort(), link ? 600000 : 300000);
   try {
-    const response = await fetch(url, {
+    const response = await fetch(target, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       signal: controller.signal,
       body: JSON.stringify({
-        audioBase64: buffer.toString('base64'),
-        filename: path.basename(absolute),
+        ...(link ? { url: link } : { audioBase64: buffer.toString('base64'), filename }),
         lrc,
         asr: asr !== false,
         asrUrl,
@@ -181,7 +191,7 @@ async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, titl
     if (!data.ok) throw new Error(data.error || '分析服务返回异常');
     return data;
   } catch (err) {
-    if (err && err.name === 'AbortError') throw new Error('分析超时（300 秒）');
+    if (err && err.name === 'AbortError') throw new Error(link ? '分析超时（600 秒）' : '分析超时（300 秒）');
     throw err;
   } finally {
     clearTimeout(timer);
@@ -351,9 +361,13 @@ server.registerTool(
   {
     title: '分析音乐',
     description:
-      '分析本地音频/视频文件的调性、旋律、和声、节奏、音色与情感；没有 LRC 时先尝试在线歌词库，找不到再用本地 ASR 识别歌词并对齐。低置信度歌词句末会标（?）。默认用 Demucs 分离人声并单独分析音域、颤音、气声与演唱情感。支持 WAV、SILK、MP3、OGG 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。返回的是测量数据：请据此写出听感与判断，不要原样复述字段。',
+      '分析音频/视频的调性、旋律、和声、节奏、音色与情感；没有 LRC 时先查在线歌词库，再看视频简介里有没有贴歌词，最后才用本地 ASR 识别并对齐。低置信度歌词句末会标（?）。默认用 Demucs 分离人声并单独分析音域、颤音、气声与演唱情感。支持 WAV、SILK、MP3、OGG 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。传 file_path 分析本地文件，传 url 让服务端自己抓（直链，或 B站/YouTube/抖音等页面，页面需要 yt-dlp）。返回的是测量数据：请据此写出听感与判断，不要原样复述字段。',
     inputSchema: {
-      file_path: z.string().describe('音频/视频文件的绝对路径，例如 D:/music/song.mp3 或 D:/video/clip.mp4'),
+      file_path: z.string().optional().describe('音频/视频文件的绝对路径，例如 D:/music/song.mp3；与 url 二选一'),
+      url: z
+        .string()
+        .optional()
+        .describe('媒体直链或平台页面链接（B站 / YouTube / 抖音等），由分析服务抓取音频后分析；与 file_path 二选一'),
       lrc_path: z.string().optional().describe('可选，LRC 歌词文件的绝对路径'),
       endpoint: z.string().optional().describe('可选，分析服务地址'),
       asr: z.boolean().optional().describe('没有 LRC 时是否调用 ASR 识别歌词，默认 true'),
@@ -378,14 +392,30 @@ server.registerTool(
         .describe('是否额外返回一张 1000×500 的整段频谱图（PNG），比逐窗 JSON 更省 token，默认 false'),
     },
   },
-  async ({ file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal, vocal_source, image }) => {
+  async ({ file_path, url: mediaUrl, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal, vocal_source, image }) => {
+    if (!file_path && !mediaUrl) return errorResult('需要 file_path 或 url（二选一）');
+    if (file_path && mediaUrl) return errorResult('file_path 与 url 只能二选一');
     try {
-      const data = await analyzeFile(file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail || 'minimal', vocal, vocal_source);
+      const data = await analyzeFile(
+        file_path,
+        lrc_path,
+        endpoint,
+        asr,
+        asr_url,
+        title,
+        artist,
+        detail || 'minimal',
+        vocal,
+        vocal_source,
+        mediaUrl,
+      );
       const content = [{ type: 'text', text: `${data.text}\n\n${JSON.stringify(data.result)}` }];
       if (image === true) {
         try {
-          const buffer = await fs.readFile(path.resolve(file_path));
-          const picture = await fetchSpectrogram(buffer, path.basename(file_path), endpoint);
+          const source = mediaUrl
+            ? { url: mediaUrl }
+            : { buffer: await fs.readFile(path.resolve(file_path)), filename: path.basename(file_path) };
+          const picture = await fetchSpectrogram(source, endpoint);
           content.push({
             type: 'image',
             data: picture.imageBase64,

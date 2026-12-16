@@ -4,19 +4,23 @@
  */
 import { analyzeMusic, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.6.0';
+const VERSION = '0.6.2';
 
 const TOOLS = [
   {
     name: 'analyze_music',
     description:
-      '分析本地音频/视频文件的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时可调用本地 ASR 自动识别歌词。支持 WAV、SILK、MP3、OGG、FLAC 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。返回的是测量数据：请据此写出听感与判断，不要原样复述字段。',
+      '分析音频/视频的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时先查在线歌词库，再看视频简介里有没有贴歌词，最后才用本地 ASR 自动识别并配时间轴。支持 WAV、SILK、MP3、OGG、FLAC 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。传 file_path 分析本地文件，传 url 让插件自己抓（直链，或 B站/YouTube/抖音等页面，页面需要 yt-dlp）。返回的是测量数据：请据此写出听感与判断，不要原样复述字段。',
     inputSchema: {
       type: 'object',
       properties: {
         file_path: {
           type: 'string',
-          description: '音频/视频文件的绝对路径，例如 D:/music/song.mp3 或 D:/video/clip.mp4',
+          description: '音频/视频文件的绝对路径，例如 D:/music/song.mp3；与 url 二选一',
+        },
+        url: {
+          type: 'string',
+          description: '媒体直链或平台页面链接（B站 / YouTube / 抖音等），抓取后分析；与 file_path 二选一',
         },
         lrc_path: {
           type: 'string',
@@ -53,7 +57,7 @@ const TOOLS = [
           description: '返回详细程度：compact（默认，省 token）或 full',
         },
       },
-      required: ['file_path'],
+      required: [],
       additionalProperties: false,
     },
   },
@@ -86,6 +90,10 @@ async function callTool(name, args) {
   }
   if (name === 'analyze_music') {
     try {
+      const hasFile = Boolean(args && args.file_path);
+      const hasUrl = Boolean(args && args.url);
+      if (!hasFile && !hasUrl) return errorResult('需要 file_path 或 url（二选一）');
+      if (hasFile && hasUrl) return errorResult('file_path 与 url 只能二选一');
       const data = await analyzeMusic(
         args && args.file_path,
         args && args.lrc_path,
@@ -96,6 +104,7 @@ async function callTool(name, args) {
         args && args.detail,
         args && args.vocal,
         args && args.vocal_source,
+        args && args.url,
       );
       return textResult(`${data.text}\n\n${JSON.stringify(data.result)}`);
     } catch (err) {

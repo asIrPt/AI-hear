@@ -3,6 +3,8 @@
  * 生成可独立分发的 Trae 插件内容：
  *   - server/music-analyzer.js   从仓库根目录复制
  *   - server/analyze-core.mjs    从 integrations/server 复制并改写依赖路径
+ *   - server/download.mjs        从 integrations/server 复制（URL 抓取 / yt-dlp）
+ *   - server/vocal-construct.mjs 从 integrations/server 复制（声部构念表）
  *   - server/vendor/silk-wasm/   从 integrations/server/node_modules 复制
  *
  * 修改分析内核后重新运行：node trae-plugin/build.mjs
@@ -41,5 +43,17 @@ fs.writeFileSync(
 
 fs.rmSync(VENDOR_DIR, { recursive: true, force: true });
 fs.cpSync(SILK_SOURCE, VENDOR_DIR, { recursive: true });
+
+// URL 抓取与平台解析（yt-dlp）跟分析内核一起复制，插件才能独立工作
+fs.copyFileSync(
+  path.join(REPO_ROOT, 'integrations', 'server', 'download.mjs'),
+  path.join(SERVER_DIR, 'download.mjs'),
+);
+
+// 声部构念表：analyze-core 直接 import，必须一起复制，否则插件加载即报错
+fs.copyFileSync(
+  path.join(REPO_ROOT, 'integrations', 'server', 'vocal-construct.mjs'),
+  path.join(SERVER_DIR, 'vocal-construct.mjs'),
+);
 
 console.log('trae-plugin/server 已生成');

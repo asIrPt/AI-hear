@@ -269,6 +269,41 @@ function createFrameState(options, sampleRate) {
  * 音高检测（自相关峰值 + 抛物线插值）
  * ============================================================ */
 
+/** 取某个频率附近 ±2 个 bin 的最大功率，用来判断半频处是否真有能量 */
+function peakPowerNear(power, centerBin) {
+  const bin = Math.round(centerBin);
+  const lo = Math.max(1, bin - 2);
+  const hi = Math.min(power.length - 1, bin + 2);
+  let best = 0;
+  for (let i = lo; i <= hi; i++) {
+    if (power[i] > best) best = power[i];
+  }
+  return best;
+}
+
+/**
+ * 子八度（半频）检查，只在人声轨开启。
+ * 男声二次谐波很强时，自相关在半个周期处也会出峰，直接采用会让同一个人
+ * 在 A 段读成 132 Hz、B 段读成 264 Hz。这里看 f/2 处是否真有能量：有就折回去。
+ */
+function foldSubOctave(frequency, bestLag, peak, acBuffer, state, options) {
+  const half = frequency / 2;
+  if (half < Math.max(65, options.minFrequency)) return null;
+  const doubleLag = Math.round(bestLag * 2);
+  if (doubleLag + 1 >= acBuffer.length) return null;
+  // 两倍周期处也得是个峰，否则半频只是噪声
+  if (!(acBuffer[doubleLag] >= peak * 0.85)) return null;
+  const power = state.power;
+  if (!power) return null;
+  const frameSize = options.frameSize || 4096;
+  const binHz = (state.pitchRate * state.factor) / frameSize;
+  // 半频处要有可观的基频能量，避免把真高音硬压下去
+  const halfEnergy = peakPowerNear(power, half / binHz);
+  const fundEnergy = peakPowerNear(power, frequency / binHz);
+  if (!(halfEnergy >= fundEnergy * 0.2)) return null;
+  return half;
+}
+
 function detectPitch(frame, options, state) {
   const { factor, pitchRate, pitchBuffer, pitchPlan, acBuffer, maxLag } = state;
   const n = pitchBuffer.length;
@@ -351,7 +386,13 @@ function detectPitch(frame, options, state) {
   const denom = y0 - 2 * y1 + y2;
   const delta = Math.abs(denom) > EPS ? (0.5 * (y0 - y2)) / denom : 0;
   const lag = bestLag + Math.max(-0.5, Math.min(0.5, delta));
-  const frequency = pitchRate / lag;
+  let frequency = pitchRate / lag;
+
+  // 人声轨额外做一次子八度修正（谱证据 + 两倍周期自相关）
+  if (options.octaveFold) {
+    const folded = foldSubOctave(frequency, bestLag, y1, acBuffer, state, options);
+    if (folded) frequency = folded;
+  }
 
   if (frequency < options.minFrequency || frequency > options.maxFrequency) return null;
 

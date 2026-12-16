@@ -4,8 +4,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { analyzeBuffer, buildSummary, buildCompactSummary, hasFfmpeg } from './analyze-core.mjs';
+import { fetchMedia } from './download.mjs';
 
-const VERSION = '0.6.0';
+const VERSION = '0.6.2';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
 
 export async function analyzeMusic(
@@ -18,17 +19,31 @@ export async function analyzeMusic(
   detail = 'compact',
   vocal = false,
   vocalSource = 'auto',
+  mediaUrl = '',
 ) {
-  if (!filePath || typeof filePath !== 'string') throw new Error('缺少 file_path');
+  const link = (mediaUrl || '').trim();
+  let buffer;
+  let filename;
+  let source = null;
 
-  const absolute = path.resolve(filePath);
-  const stat = await fs.stat(absolute).catch(() => null);
-  if (!stat || !stat.isFile()) throw new Error(`媒体文件不存在：${absolute}`);
-  if (stat.size > MAX_FILE_BYTES) {
-    throw new Error(`媒体文件过大（上限 ${Math.round(MAX_FILE_BYTES / 1024 / 1024)}MB）`);
+  if (link) {
+    // 链接由插件自己抓：直链直接读字节，平台页面交给 yt-dlp
+    const media = await fetchMedia(link, { limitMB: Math.round(MAX_FILE_BYTES / 1024 / 1024) });
+    buffer = media.buffer;
+    filename = media.filename;
+    source = { url: link, via: media.via };
+  } else {
+    if (!filePath || typeof filePath !== 'string') throw new Error('缺少 file_path（或传 url）');
+    const absolute = path.resolve(filePath);
+    const stat = await fs.stat(absolute).catch(() => null);
+    if (!stat || !stat.isFile()) throw new Error(`媒体文件不存在：${absolute}`);
+    if (stat.size > MAX_FILE_BYTES) {
+      throw new Error(`媒体文件过大（上限 ${Math.round(MAX_FILE_BYTES / 1024 / 1024)}MB）`);
+    }
+    buffer = await fs.readFile(absolute);
+    filename = path.basename(absolute);
   }
 
-  const buffer = await fs.readFile(absolute);
   let lrc = '';
   if (lrcPath) {
     const absoluteLrc = path.resolve(lrcPath);
@@ -39,7 +54,7 @@ export async function analyzeMusic(
 
   const { analysis, alignment, asr: asrResult, lyricsLookup } = await analyzeBuffer({
     buffer,
-    filename: path.basename(absolute),
+    filename,
     lrc,
     asr: asr !== false,
     asrUrl,
@@ -50,9 +65,9 @@ export async function analyzeMusic(
   });
   const summary =
     detail === 'full'
-      ? buildSummary(analysis, alignment, path.basename(absolute), asrResult, lyricsLookup)
-      : buildCompactSummary(analysis, alignment, path.basename(absolute), asrResult, lyricsLookup);
-  return summary;
+      ? buildSummary(analysis, alignment, filename, asrResult, lyricsLookup)
+      : buildCompactSummary(analysis, alignment, filename, asrResult, lyricsLookup);
+  return source ? { ...summary, source } : summary;
 }
 
 export async function healthInfo() {
