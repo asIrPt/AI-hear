@@ -31,6 +31,7 @@ ai-hear/
 ├─ AGENTS.md                # 给 AI 编码代理的安装说明
 ├─ manifest.json            # 机器可读的 bot 安装清单
 ├─ scripts/install.mjs      # 一键安装器
+├─ scripts/autostart.mjs    # Windows 登录自启 8787 / 8790（可选，不改仓库外文件）
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务

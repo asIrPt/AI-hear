@@ -204,6 +204,18 @@ node server.mjs
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
 
+### 开机自启（Windows，可选）
+
+想让 8787 与 8790 在登录后自己起来，不占用管理员权限：
+
+```bash
+node scripts/autostart.mjs install     # 往启动目录写一个隐藏窗口的 .vbs
+node scripts/autostart.mjs status      # 看启动项与两个服务的健康状态
+node scripts/autostart.mjs uninstall   # 关闭自启
+```
+
+登录后延迟 25 秒（`--delay` 可调）再跑一次健康检查，**只补没起来的那个**，已在运行的实例不动，所以与 MCP 自动拉起、`setup.mjs --start` 并存不会起重复进程。每次运行的记录追加到 `.ai-hear/autostart.log`，两个服务分别写 `.ai-hear/server.log` 与 `.ai-hear/asr.log`。ASR 默认按 whisper 后端启动（`--vosk` 可换轻量后端），沿用 `ASR_BACKEND` / `WHISPER_MODEL` / `WHISPER_DEVICE` / `DEMUCS` 等环境变量。仓库搬家后要重新 `install` 一次。
+
 ## 4. 安装适配器
 
 先 dry-run 确认计划：
