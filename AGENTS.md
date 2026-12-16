@@ -48,7 +48,7 @@ node integrations/asr/setup.mjs --start
 node integrations/asr/setup.mjs --backend whisper --start --restart
 ```
 
-服务监听 `http://127.0.0.1:8790`，分析服务默认 `ASR_URL` 指向它。所有 bot 与 MCP 工具默认发送 `asr: true`；ASR 不可用时会退回纯音乐分析，不会让分析失败。
+服务监听 `http://127.0.0.1:8790`，分析服务默认 `ASR_URL` 指向它。`analyze_music` 与各 bot 适配器默认发送 `asr: true`；`query_analysis` 默认 `false`（按段查询不触发整曲 ASR），`/compare` 固定 `false`（关系层只比测量量）。ASR 不可用时会退回纯音乐分析，不会让分析失败。
 
 同一服务还提供 `POST /instruments`：按 10 秒窗口返回乐器时间线（AudioSet AST，首次约 350MB 模型）。默认先用 Demucs 6 轨模型（`htdemucs_6s`）分轨再逐轨分类，额外拆出吉他/钢琴，避免吉他误判成钢琴；分析服务默认 `INSTRUMENTS_URL` 指向它，不可用时回退 JS 启发式。`INSTRUMENTS=0` 可关闭，`INSTRUMENT_STEMS=0` 关闭分轨，`INSTRUMENT_STEM_MODEL` 可换回 `htdemucs`，`INSTRUMENT_WINDOW_SEC` 调整分段秒数。分轨失败退回整曲分类时 `instrumentTimelineSource=ast-whole`，摘要会出现「整曲分类：分轨不可用」。AudioSet 词表没有琵琶、古筝、二胡等中文标签，这类乐器最多只能识别到“弹拨乐/管乐/弦乐”。
 

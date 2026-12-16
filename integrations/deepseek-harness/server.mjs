@@ -112,7 +112,7 @@ async function fetchSpectrogram(buffer, filename, endpoint, width = 1000, height
   }
 }
 
-/* 分析结果缓存：同一文件按 路径+大小+修改时间 复用，供按段查询 */
+/* 分析结果缓存：同一文件 + 同一 asr/vocal 组合复用，供按段查询 */
 const ANALYSIS_CACHE = new Map();
 const CACHE_LIMIT = 6;
 
@@ -197,7 +197,9 @@ async function loadAnalysis(filePath, endpoint, asr = false, vocal = false) {
   const absolute = path.resolve(filePath);
   const stat = await fs.stat(absolute).catch(() => null);
   if (!stat || !stat.isFile()) throw new Error(`媒体文件不存在：${absolute}`);
-  const key = `${absolute}:${stat.size}:${stat.mtimeMs}`;
+  // ASR / 人声是首次分析的开关，必须进缓存键：否则先按默认（不跑 ASR）查一次，
+  // 之后再显式传 asr: true 会命中旧结果，看起来像“开了也不生效”
+  const key = `${absolute}:${stat.size}:${stat.mtimeMs}:asr=${asr === true ? 1 : 0}:vocal=${vocal === true ? 1 : 0}`;
   const cached = cacheGet(key);
   if (cached) return cached;
   const data = await analyzeFile(
