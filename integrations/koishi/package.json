@@ -1,6 +1,6 @@
 {
   "name": "koishi-plugin-ai-hear",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "Koishi 音乐分析插件：调性、旋律、和声、节奏、情感",
   "main": "index.js",
   "license": "MIT",

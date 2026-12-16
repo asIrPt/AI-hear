@@ -316,7 +316,6 @@ async function readInfoJson(dir) {
     return {
       description: typeof info.description === 'string' ? info.description : '',
       title: typeof info.title === 'string' ? info.title : '',
-      uploader: typeof info.uploader === 'string' ? info.uploader : '',
     };
   } catch {
     return {};

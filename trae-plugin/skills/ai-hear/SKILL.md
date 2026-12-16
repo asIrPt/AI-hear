@@ -29,7 +29,7 @@ Arguments:
 
 Supported formats: WAV and SILK work without ffmpeg; MP3 / OGG / FLAC / M4A / AMR need ffmpeg installed on the machine.
 
-Without an LRC, the server first searches LRCLIB by title/artist. If found, the lyrics are exact and already timed; otherwise it falls back to local ASR. Only the title and artist are sent online, never the audio. Set `LYRICS_LOOKUP=0` to disable.
+Without an LRC, the server first searches online lyric libraries by title/artist (LRCLIB, then NetEase Cloud Music for Chinese tracks). If found, the lyrics are exact and already timed; otherwise it falls back to local ASR. Only the title and artist are sent online, never the audio. Set `LYRICS_LOOKUP=0` to disable.
 
 If the local ASR service is not running, analysis still succeeds but `lyrics` is empty and `asr.error` explains why. ASR text may contain errors, especially on singing; low-confidence lines end with `（?）`.
 
@@ -57,6 +57,6 @@ Returns version, ffmpeg availability and Node version. Call this first if analys
 - If `ffmpeg` is false, only WAV/SILK are available; ask the user to install ffmpeg or convert the file.
 - If `asr.error` is present, tell the user the ASR service is unavailable and present the music analysis without lyrics.
 - ASR lyrics are approximate; do not present them as exact lyrics. Lines ending with `（?）` are low-confidence and should be flagged for proofreading.
-- If `lyrics.source` is `lrclib`, the lyrics come from an online lyrics library and are exact; timing is still estimated by alignment.
+- If `lyrics.source` is `lrclib` or `netease`, the lyrics come from an online lyrics library and are exact; timing is still estimated by alignment.
 - Emotional labels are heuristic and should be presented as such.
 - Do not send the user’s audio anywhere; analysis is local.

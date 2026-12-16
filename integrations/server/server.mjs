@@ -40,7 +40,7 @@ import { fetchMedia } from './download.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.6.3';
+const VERSION = '0.6.4';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 /** /compare 要同时收两个文件（base64 后约 1.4 倍），单独放宽请求体上限 */
@@ -174,11 +174,12 @@ const server = http.createServer(async (req, res) => {
       if (media.buffer.length > MAX_AUDIO) throw new Error('媒体文件过大（音频/视频上限 40MB）');
       audio = media.buffer;
       filename = payload.filename || media.filename;
-      // 简介里的歌词比 ASR 准，歌名/歌手也能拿来查在线歌词库
+      // 简介里的歌词比 ASR 准，歌名也能拿来查在线歌词库；
+      // uploader 是投稿人不是歌手（B站搬运号、YouTube Topic 频道都可能对不上），
+      // 当歌手传进去会把「歌手必须对上」变成误杀，所以这里不用
       lyricsText = media.description || '';
       subtitleLrc = media.subtitleLrc || '';
       title = title || media.title || '';
-      artist = artist || media.uploader || '';
       source = {
         url: urlInput,
         via: media.via,

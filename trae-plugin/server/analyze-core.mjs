@@ -51,7 +51,25 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.6.3 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.6.4 (+https://github.com/asIrPt/ai-hear)';
+/**
+ * 歌词源顺序。每个源都可以单独关掉——这类接口随时会加登录或改签名，
+ * 坏一个不该拖垮整条取词链。默认 LRCLIB（无鉴权、结构稳定）+ 网易云（中文覆盖好）。
+ */
+const LYRICS_PROVIDERS = String(process.env.LYRICS_PROVIDERS || 'lrclib,netease')
+  .toLowerCase()
+  .split(',')
+  .map((item) => item.trim())
+  .filter(Boolean);
+const NETEASE_ENABLED = LYRICS_PROVIDERS.includes('netease');
+/** 可以指向自建反代，绕开地区/频率限制 */
+const NETEASE_HOST = process.env.NETEASE_HOST || 'https://music.163.com';
+const NETEASE_TIMEOUT_MS = Number(process.env.NETEASE_TIMEOUT_MS) || 5000;
+/**
+ * 平台版本常有前奏裁切/尾部淡出，同一首歌在不同平台能差几秒；
+ * 超过 5 秒多半是同名不同版本，宁可不用。
+ */
+const NETEASE_DURATION_TOLERANCE_SEC = 5;
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -943,6 +961,173 @@ function formatLyricsRecord(record, fallbackTitle, fallbackArtist) {
   };
 }
 
+/** 标题里的推广尾巴，去掉之后再拿去搜 */
+const TITLE_NOISE_CN = /(官方|高音质|完整版|无损|动态歌词|纯享|歌词版|高清|无水印|全景声|杜比)/g;
+const TITLE_NOISE_EN = /\b(Hi-?Res|1080P|720P|4K|8K|60FPS|MV|LIVE|HD|OFFICIAL)\b/gi;
+
+/**
+ * 平台标题很脏，例如「【4K Hi-Res】我的天空_南征北战NZBZ 挫折和离别不过是生命中的点缀」。
+ * 歌名优先取《》里的内容，其次去掉【】、括号副标题与「官方/MV/4K」这类尾巴；
+ * 下划线、竖线常被当成「歌名_歌手」的分隔，拆开既多给一个候选歌名，也给一个歌手猜测。
+ */
+function parseTitleCandidates(value) {
+  const text = String(value || '').trim();
+  if (!text) return { titles: [], artist: '' };
+
+  const titles = [];
+  const book = text.match(/《([^》]{1,60})》/);
+  if (book && book[1].trim()) titles.push(book[1].trim());
+
+  const stripped = text
+    .replace(/【[^】]*】/g, ' ')
+    .replace(/[（(][^）)]{0,30}[）)]/g, ' ')
+    .replace(TITLE_NOISE_CN, ' ')
+    .replace(TITLE_NOISE_EN, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (stripped) titles.push(stripped);
+
+  let artist = '';
+  const parts = stripped.split(/[_｜|]/).map((item) => item.trim()).filter(Boolean);
+  if (parts.length > 1) {
+    if (parts[0].length <= 30) titles.push(parts[0]);
+    const guess = String(parts[1] || '').split(/\s+/)[0];
+    if (guess && guess.length >= 2 && guess.length <= 20) artist = guess;
+  }
+
+  // 超长候选基本是标题里塞的歌词，拿去搜只会污染结果
+  const unique = [...new Set(titles.map((item) => item.replace(/\s+/g, ' ').trim()))].filter(
+    (item) => item.length >= 2 && item.length <= 30,
+  );
+  return { titles: unique, artist };
+}
+
+async function fetchJsonWithHeaders(url, headers, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { headers, signal: controller.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await response.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const NETEASE_HEADERS = {
+  'user-agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36',
+  referer: 'https://music.163.com/',
+  // 不带这个 cookie 时，部分接口会直接返回 -460（风控）
+  cookie: 'appver=2.0.2; os=pc; osver=Microsoft-Windows-10-Professional-build-19045-64bit; channel=netease',
+  accept: 'application/json, text/plain, */*',
+};
+
+async function searchNeteaseSongs(query) {
+  const url =
+    `${NETEASE_HOST}/api/search/get/web?csrf_token=&s=${encodeURIComponent(query)}` +
+    '&type=1&offset=0&total=true&limit=8';
+  const data = await fetchJsonWithHeaders(url, NETEASE_HEADERS, NETEASE_TIMEOUT_MS);
+  const songs = (data && data.result && Array.isArray(data.result.songs)) ? data.result.songs : [];
+  return songs.map((song) => ({
+    id: song.id,
+    name: String(song.name || ''),
+    artists: (Array.isArray(song.artists) ? song.artists : []).map((item) => String(item.name || '')),
+    durationMs: Number(song.duration) || 0,
+    album: song.album ? String(song.album.name || '') : null,
+  }));
+}
+
+/** 只接受带时间轴的歌词；纯文本歌词对不上句子，用它等于丢掉整段对齐 */
+async function getNeteaseLyric(id) {
+  const url = `${NETEASE_HOST}/api/song/lyric?id=${id}&lv=1&kv=1&tv=-1`;
+  const data = await fetchJsonWithHeaders(url, NETEASE_HEADERS, NETEASE_TIMEOUT_MS);
+  const lrc = data && data.lrc ? data.lrc.lyric : '';
+  return typeof lrc === 'string' && /\[\d{1,2}:\d{2}/.test(lrc) ? lrc : '';
+}
+
+/**
+ * 网易云候选匹配。歌名要对上、时长差 ≤ 5 秒；
+ * 歌手对不上时，只有「歌手只是从标题猜出来的」才允许兜底，调用方明确给了歌手就一律不兜底。
+ * 任何一条不满足都返回 null —— 宁可回落到 ASR，也不要把别人的词贴上去。
+ */
+function pickNeteaseSong(songs, titleCandidates, artistName, durationSec, strictArtist) {
+  const targets = titleCandidates.map((item) => normalizeTitle(item)).filter(Boolean);
+  if (!targets.length) return null;
+  const artistKey = normalizeTitle(artistName);
+  let relaxed = null;
+  for (const song of songs) {
+    const songTitle = normalizeTitle(song.name);
+    if (!songTitle) continue;
+    const titleOk = targets.some(
+      (target) => songTitle === target || songTitle.includes(target) || target.includes(songTitle),
+    );
+    if (!titleOk) continue;
+    const songDuration = song.durationMs / 1000;
+    const durationKnown = durationSec > 0 && songDuration > 0;
+    if (durationKnown && Math.abs(songDuration - durationSec) > NETEASE_DURATION_TOLERANCE_SEC) {
+      continue;
+    }
+    const artistOk = artistKey
+      ? song.artists.some((name) => {
+          const key = normalizeTitle(name);
+          return key && (key === artistKey || key.includes(artistKey) || artistKey.includes(key));
+        })
+      : false;
+    if (artistOk) return song;
+    // 只剩歌名 + 时长对得上时才兜底；没有时长就无从证明是同一首
+    if (!strictArtist && durationKnown && !relaxed) relaxed = song;
+  }
+  return relaxed;
+}
+
+/** 网易云：搜索 → 取 LRC，命中返回与 LRCLIB 同形状的记录 */
+async function lookupNeteaseLyrics(trackName, artistName, durationSec) {
+  const parsed = parseTitleCandidates(trackName);
+  const candidates = parsed.titles.length ? parsed.titles : [String(trackName || '').trim()].filter(Boolean);
+  if (!candidates.length) return null;
+  // 调用方给的歌手是硬条件；从「歌名_歌手」猜出来的只用来优选
+  const artistKey = artistName || parsed.artist;
+  const strictArtist = Boolean(artistName);
+
+  const queries = [];
+  if (artistKey) queries.push(`${artistKey} ${candidates[0]}`);
+  for (const candidate of candidates.slice(0, 2)) queries.push(candidate);
+
+  for (const query of [...new Set(queries)]) {
+    let songs = [];
+    try {
+      songs = await searchNeteaseSongs(query);
+    } catch {
+      // 超时/风控是整条链路的事，换关键词重试只是把时间再耗一遍
+      break;
+    }
+    const song = pickNeteaseSong(songs, candidates, artistKey, durationSec, strictArtist);
+    if (!song) continue;
+    let lrc = '';
+    try {
+      lrc = await getNeteaseLyric(song.id);
+    } catch {
+      continue;
+    }
+    if (!lrc) continue;
+    return {
+      provider: 'netease',
+      id: song.id,
+      title: song.name,
+      artist: song.artists.join('/'),
+      album: song.album,
+      duration: Math.round((song.durationMs / 1000) * 10) / 10,
+      durationDiffSec:
+        durationSec > 0 && song.durationMs > 0
+          ? Math.round(Math.abs(song.durationMs / 1000 - durationSec) * 10) / 10
+          : null,
+      lrc,
+    };
+  }
+  return null;
+}
+
 /**
  * 按歌名/歌手在线查找带时间轴的歌词。找不到、超时或关闭时返回 null。
  * 只发送歌名、歌手和时长，不上传音频。
@@ -958,6 +1143,22 @@ export async function lookupLyrics({ title, artist, filename, duration } = {}) {
   const durationSec = Number(duration);
   const hasDuration = Number.isFinite(durationSec) && durationSec > 0;
 
+  // 平台标题先清洗：LRCLIB 用清洗后的歌名，网易云还要靠原串拆出「歌名_歌手」
+  const parsed = parseTitleCandidates(trackName);
+  const lrclibTitle = parsed.titles[0] || trackName;
+
+  let found = null;
+  if (LYRICS_PROVIDERS.includes('lrclib')) {
+    found = await lookupLrclibLyrics(lrclibTitle, artistName, durationSec, hasDuration);
+  }
+  if (!found && NETEASE_ENABLED) {
+    found = await lookupNeteaseLyrics(trackName, artistName, durationSec).catch(() => null);
+  }
+  return found;
+}
+
+/** LRCLIB：优先 /api/get（单条、快），缺歌手时才用搜索兜底 */
+async function lookupLrclibLyrics(trackName, artistName, durationSec, hasDuration) {
   // 首选 /api/get：返回单条记录，响应小、速度快，时长允许小幅误差
   if (artistName && hasDuration) {
     const base = Math.round(durationSec);
@@ -1102,7 +1303,8 @@ export async function analyzeBuffer({
         if (found && found.lrc) {
           alignment = alignLyrics(analysis, parseLRC(found.lrc));
           if (alignment) {
-            alignment.source = 'lrclib';
+            // 来源要如实写：LRCLIB 和网易云是两回事，出错时能立刻分辨是谁给的词
+            alignment.source = found.provider || 'lrclib';
             alignment.lookup = {
               provider: found.provider,
               id: found.id,
@@ -1110,6 +1312,7 @@ export async function analyzeBuffer({
               artist: found.artist,
               album: found.album,
               duration: found.duration,
+              durationDiffSec: found.durationDiffSec ?? null,
             };
             lyricsLookup = { matched: true, ...alignment.lookup };
           }
@@ -1365,12 +1568,14 @@ function buildText(result) {
       result.lyrics.source === 'asr'
         ? 'ASR 识别'
         : result.lyrics.source === 'lrclib'
-          ? '在线歌词库'
-          : result.lyrics.source === 'subtitles'
-            ? '视频字幕轨'
-            : result.lyrics.source === 'description'
-              ? '视频简介（时间轴由 ASR 配）'
-              : 'LRC';
+          ? '在线歌词库（LRCLIB）'
+          : result.lyrics.source === 'netease'
+            ? '网易云歌词'
+            : result.lyrics.source === 'subtitles'
+              ? '视频字幕轨'
+              : result.lyrics.source === 'description'
+                ? '视频简介（时间轴由 ASR 配）'
+                : 'LRC';
     lines.push(
       `歌词：${source}，${result.lyrics.lineCount} 句，${Math.round(result.lyrics.matchedLineRatio * 100)}% 匹配到旋律`,
     );
