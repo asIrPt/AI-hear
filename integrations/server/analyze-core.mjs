@@ -49,7 +49,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.5.9 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.5.10 (+https://github.com/asIrPt/ai-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -544,9 +544,40 @@ function dominantVocalType(timeline) {
 }
 
 /**
+ * 人声轨本身若被 AST 判成乐器，就不能再把音高读成“女声”。
+ * 独奏弦乐/管乐/合成器持续音会被 Demucs 收进 vocals，500 Hz 的独奏小提琴
+ * 在音高维度上和女声无法区分，只能靠“这条轨像不像乐器”来反证。
+ */
+const VOCAL_STEM_LABELS = new Set([
+  'Singing',
+  'Male singing',
+  'Female singing',
+  'Child singing',
+  'Choir',
+  'Vocal music',
+  'Voice',
+  'Humming',
+  'Rapping',
+  'Yodeling',
+]);
+const MELODIC_INSTRUMENT_GROUPS = new Set(['弦乐', '管乐', '笛子/长笛', '钢琴', '弹拨乐', '合成器']);
+
+function stemInstrumentVerdict(stemInstruments) {
+  if (!stemInstruments || !stemInstruments.primary || stemInstruments.primary === '不确定') return null;
+  const labels = Array.isArray(stemInstruments.labels) ? stemInstruments.labels : [];
+  // 只要模型在轨里闻到歌声类标签，就保留人声结论，不拿乐器证据去覆盖
+  const hasVocalLabel = labels.some((label) => VOCAL_STEM_LABELS.has(label.name) && Number(label.score) >= 0.05);
+  if (hasVocalLabel) return null;
+  if (!MELODIC_INSTRUMENT_GROUPS.has(stemInstruments.primary)) return null;
+  // 主类要占到多数窗口才作为反证，单个 10 秒窗的误判不足以推翻人声
+  if (!(Number(stemInstruments.confidence) > 0.5)) return null;
+  return { name: stemInstruments.primary, confidence: round(stemInstruments.confidence, 3) };
+}
+
+/**
  * 从人声轨的通用分析结果里提取演唱指标。
  */
-function buildVocalProfile(analysis) {
+function buildVocalProfile(analysis, stemInstruments = null) {
   const pitch = analysis.pitch || {};
   const voiced = (pitch.timeline || []).filter((point) => point.voiced && point.frequency > 0);
   const voicedRatio = pitch.voicedRatio || 0;
@@ -557,6 +588,17 @@ function buildVocalProfile(analysis) {
     return {
       available: false,
       reason: '未检测到明显人声',
+      voicedRatio: round(voicedRatio, 3),
+      medianHz: round(medianHz, 1),
+    };
+  }
+
+  const instrumental = stemInstrumentVerdict(stemInstruments);
+  if (instrumental) {
+    return {
+      available: false,
+      reason: `未检测到明显人声（人声轨更像${instrumental.name}）`,
+      likelyInstrument: instrumental,
       voicedRatio: round(voicedRatio, 3),
       medianHz: round(medianHz, 1),
     };
@@ -1002,7 +1044,10 @@ export async function analyzeBuffer({
           const vocalFile = await extractVocals(asrBuffer, asrFilename);
           const vocalAudio = decodeWav(Buffer.from(vocalFile.audioBase64, 'base64'));
           const vocalAnalysis = analyzeChannelData(vocalAudio.pcm, vocalAudio.sampleRate, analysisOptions);
-          analysis.vocal = { ...buildVocalProfile(vocalAnalysis), source: 'separated' };
+          analysis.vocal = {
+            ...buildVocalProfile(vocalAnalysis, vocalFile.stemInstruments || null),
+            source: 'separated',
+          };
         }
       } catch (err) {
         analysis.vocal = {
@@ -1091,6 +1136,8 @@ function buildText(result) {
       }
     } else if (v.error) {
       lines.push(`人声：分离失败（${v.error}）`);
+    } else if (v.reason) {
+      lines.push(`人声：${v.reason}`);
     }
   }
   if (result.spectralCurve) {

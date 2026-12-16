@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.5.9**
+> 当前版本：**0.5.10**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -34,7 +34,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.5.9）
+├─ VERSION                  # 仓库版本（0.5.10）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -129,7 +129,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 - `GET /health`：检查后端、模型、设备、乐器模型加载状态
 - `POST /transcribe`：音频 Base64 → 带时间戳的识别段落
 - `POST /instruments`：音频 Base64 → 按 10 秒窗口返回乐器时间线与整曲汇总
-- `POST /vocal`：音频 Base64 → Demucs 分离人声轨，返回 16k 单声道 WAV 的 Base64
+- `POST /vocal`：音频 Base64 → Demucs 分离人声轨，返回 16k 单声道 WAV 的 Base64；同时按 10 秒窗给这条“人声轨”本身做一次乐器分类（`stemInstruments`），供分析侧判断它到底像不像人声
 
 常用环境变量：
 
@@ -378,7 +378,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.5.9","ffmpeg":true}
+{"ok":true,"version":"0.5.10","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -419,7 +419,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.5.9","ffmpeg":true}
+{"ok":true,"version":"0.5.10","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -737,18 +737,18 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.5.9**，见根目录 `VERSION`。
+当前仓库版本 **0.5.10**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.5.9
-- `integrations/server/package.json`：0.5.9
-- `integrations/asr`：0.5.9
-- Koishi / Discord / Telegram / WeChat 适配器：0.5.9
-- Mirai 插件描述：0.5.9
-- `integrations/deepseek-harness`：0.5.9
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.5.9
-- `integrations/workbuddy`：0.5.9
-- `trae-plugin`：0.5.9
-- `manifest.json` / `AGENTS.md`：0.5.9
+- `package.json`（分析内核）：0.5.10
+- `integrations/server/package.json`：0.5.10
+- `integrations/asr`：0.5.10
+- Koishi / Discord / Telegram / WeChat 适配器：0.5.10
+- Mirai 插件描述：0.5.10
+- `integrations/deepseek-harness`：0.5.10
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.5.10
+- `integrations/workbuddy`：0.5.10
+- `trae-plugin`：0.5.10
+- `manifest.json` / `AGENTS.md`：0.5.10
 
 ## 已知限制
 

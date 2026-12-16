@@ -415,11 +415,21 @@ def extract_vocals(path, work_dir):
     run_ffmpeg_to_wav(vocal_path, vocal_16k, 16000, 1)
     with open(vocal_16k, "rb") as handle:
         data = handle.read()
+
+    # 顺带给这条“人声轨”本身做一次乐器分类：独奏弦乐/管乐会被 Demucs 收进 vocals，
+    # 只按音高判断就会把 500Hz 的独奏小提琴读成女声，这里留一份反证
+    stem_instruments = None
+    try:
+        stem_instruments = classify_vocal_stem(vocal_16k)
+    except Exception as exc:
+        print(f"[asr] 人声轨分类失败：{exc}", file=sys.stderr)
+
     return {
         "ok": True,
         "filename": "vocals.wav",
         "bytes": len(data),
         "audioBase64": base64.b64encode(data).decode(),
+        "stemInstruments": stem_instruments,
     }
 
 
@@ -686,6 +696,62 @@ def classify_instrument_chunk(part):
         ],
         "strength": round(total, 4),
         "labels": raw_labels,
+    }
+
+
+# 人声轨自身的乐器分类窗口：与乐器时间线同粒度，便于对照
+VOCAL_STEM_WINDOW_SEC = 10.0
+
+
+def classify_vocal_stem(path, window_sec=VOCAL_STEM_WINDOW_SEC):
+    """
+    给 Demucs 的“人声轨”本身做乐器分类（不再分轨，直接用 AST 判）。
+
+    独奏弦乐/管乐/合成器持续音会被 Demucs 收进 vocals，只按音高判断会读成女声；
+    这里按 10 秒窗给出主类与标签，供分析侧判断“这条轨到底像不像人声”。
+    """
+    import numpy as np
+    import soundfile as sf
+
+    audio, sample_rate = sf.read(path, dtype="float32", always_2d=False)
+    if audio is None or not len(audio):
+        return None
+    if getattr(audio, "ndim", 1) > 1:
+        audio = audio.mean(axis=1)
+
+    step = int(max(1.0, window_sec) * sample_rate)
+    windows = []
+    for start in range(0, len(audio), step):
+        chunk = audio[start:start + step]
+        if len(chunk) < sample_rate:
+            break
+        windows.append(classify_instrument_chunk(np.asarray(chunk, dtype=np.float32)))
+    if not windows:
+        return None
+
+    counts = {}
+    for result in windows:
+        name = result.get("primary") or "不确定"
+        counts[name] = counts.get(name, 0) + 1
+    primary, hits = max(counts.items(), key=lambda item: item[1])
+
+    label_scores = {}
+    for result in windows:
+        for label in result.get("labels") or []:
+            name = label.get("name")
+            score = float(label.get("score") or 0.0)
+            if name and score > label_scores.get(name, 0.0):
+                label_scores[name] = score
+
+    return {
+        "primary": primary,
+        "confidence": round(hits / len(windows), 3),
+        "strength": round(max((float(result.get("strength") or 0.0) for result in windows), default=0.0), 4),
+        "labels": [
+            {"name": name, "score": round(score, 4)}
+            for name, score in sorted(label_scores.items(), key=lambda item: -item[1])[:6]
+        ],
+        "windows": len(windows),
     }
 
 

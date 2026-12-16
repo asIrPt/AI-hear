@@ -34,7 +34,7 @@ object AiHearPlugin : KotlinPlugin(
     JvmPluginDescription(
         id = "com.example.aihear",
         name = "ai-hear",
-        version = "0.5.9",
+        version = "0.5.10",
     ) {
         author("you")
         info("分析音频的调性、旋律、和声、节奏与情感")
