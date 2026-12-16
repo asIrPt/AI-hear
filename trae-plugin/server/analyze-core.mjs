@@ -51,7 +51,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.6.2 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.6.3 (+https://github.com/asIrPt/ai-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -1273,7 +1273,10 @@ function fmtDuration(seconds) {
 function buildText(result) {
   const lines = [`《${result.file}》 ${fmtDuration(result.durationSec)}`];
   if (result.key) {
-    lines.push(`调性：${result.key.name}（置信度 ${Math.round(result.key.confidence * 100)}%）`);
+    const keyNote = result.key.modeAdjusted
+      ? `，按主和弦三音改判（色度轮廓给的是${result.key.evidence.chromaMode === 'major' ? '大调' : '小调'}）`
+      : '';
+    lines.push(`调性：${result.key.name}（置信度 ${Math.round(result.key.confidence * 100)}%${keyNote}）`);
   }
   if (result.rhythm.bpm) {
     lines.push(`速度：${result.rhythm.tempoLabel} · 约 ${Math.round(result.rhythm.bpm)} BPM`);

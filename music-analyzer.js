@@ -245,9 +245,23 @@ function createFrameState(options, sampleRate) {
     window[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
   }
 
+  /**
+   * 色度另用更长的窗：44.1 kHz 下 4096 点只有 10.8 Hz/bin，
+   * 低音区的小三度（B 123.5 Hz）与大三度（A# 116.5 Hz）差不到一个 bin，
+   * 和弦会被系统性地判成大三和弦，调性随之判成大调。8192 点把分辨率提到 ~5 Hz。
+   */
+  const chromaSize = Math.max(8192, nextPow2(N * 2));
+  const chromaWindow = new Float64Array(chromaSize);
+  for (let i = 0; i < chromaSize; i++) {
+    chromaWindow[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / chromaSize);
+  }
+
   return {
     fftPlan: getFFTPlan(N),
     pitchPlan: getFFTPlan(nextPow2(pitchSamples * 2)),
+    chromaSize,
+    chromaPlan: getFFTPlan(chromaSize),
+    chromaWindow,
     pitchRate,
     factor,
     pitchSamples,
@@ -466,7 +480,7 @@ function buildTimbreLabels(centroid, flatness, harmonicRatio, hasHarmonics) {
  * @param {boolean} includeSpectrum 是否输出归一化幅度谱（实时可视化用）
  * @returns {object} 帧级结果
  */
-function analyzeFrame(frame, sampleRate, options, state, doPitch, includeSpectrum) {
+function analyzeFrame(frame, sampleRate, options, state, doPitch, includeSpectrum, chromaFrame) {
   const N = options.frameSize;
   const buf = state.frameBuffer;
 
@@ -587,15 +601,37 @@ function analyzeFrame(frame, sampleRate, options, state, doPitch, includeSpectru
   chroma.fill(0);
   const chromaMaxFreq = Math.min(5000, sampleRate / 2);
   let chromaTotal = 0;
-  for (let i = 1; i < bins; i++) {
-    const f = i * binHz;
-    if (f < 65) continue;
-    if (f > chromaMaxFreq) break;
-    const p = power[i];
-    chromaTotal += p;
-    const midi = 69 + 12 * Math.log2(f / options.a4);
-    const pc = ((Math.round(midi) % 12) + 12) % 12;
-    chroma[pc] += p;
+  const longView = chromaFrame && chromaFrame.length >= state.chromaSize ? chromaFrame : null;
+  if (longView) {
+    // 长窗版本：分辨率够分开低音区的小三度与大三度
+    const plan = state.chromaPlan;
+    const size = state.chromaSize;
+    const win = state.chromaWindow;
+    for (let i = 0; i < size; i++) {
+      plan.re[i] = longView[i] * win[i];
+      plan.im[i] = 0;
+    }
+    fft(plan, false);
+    const longBinHz = sampleRate / size;
+    const lastBin = Math.min((size >> 1) - 1, Math.floor(chromaMaxFreq / longBinHz));
+    for (let i = Math.max(1, Math.ceil(65 / longBinHz)); i <= lastBin; i++) {
+      const p = plan.re[i] * plan.re[i] + plan.im[i] * plan.im[i];
+      chromaTotal += p;
+      const midi = 69 + 12 * Math.log2((i * longBinHz) / options.a4);
+      const pc = ((Math.round(midi) % 12) + 12) % 12;
+      chroma[pc] += p;
+    }
+  } else {
+    for (let i = 1; i < bins; i++) {
+      const f = i * binHz;
+      if (f < 65) continue;
+      if (f > chromaMaxFreq) break;
+      const p = power[i];
+      chromaTotal += p;
+      const midi = 69 + 12 * Math.log2(f / options.a4);
+      const pc = ((Math.round(midi) % 12) + 12) % 12;
+      chroma[pc] += p;
+    }
   }
   if (chromaTotal > 0) {
     for (let i = 0; i < 12; i++) chroma[i] /= chromaTotal;
@@ -1000,6 +1036,50 @@ function romanForChord(root, quality, key) {
 }
 
 /**
+ * 调式自检：色度轮廓给出的调式与和弦层给出的主和弦三音不一致时，以和弦为准。
+ *
+ * 判据只有一条、没有可调参数：以主音为根的和弦里，大三度时值多还是小三度时值多，
+ * 过半的那一侧就是调式。主和弦是“这首歌围绕谁、落在哪”的直接证据，
+ * 比 12 维色度轮廓更硬——大小调轮廓在关系调上本来就接近，选错时会与自己的
+ * 和声进行打架（例如判成 G# 大调，进行里却写满了 i、bIII、bVI）。
+ *
+ * 适用范围只有“主音对、调式错”。主音本身判错（例如把 A 小调读成 C 大调）时，
+ * 以该主音为根的和弦根本不存在，这里拿不到证据，不会改判——那是另一条判据的事。
+ */
+function reconcileKeyMode(key, segments) {
+  if (!key || !segments || !segments.length) return { key, evidence: null };
+  const tonicPc = NOTE_NAMES.indexOf(key.tonic);
+  if (tonicPc < 0) return { key, evidence: null };
+  let majorSec = 0;
+  let minorSec = 0;
+  for (const item of segments) {
+    if (((item.root % 12) + 12) % 12 !== tonicPc) continue;
+    const seconds = item.end - item.start;
+    if (item.quality === 'minor') minorSec += seconds;
+    else majorSec += seconds;
+  }
+  const total = majorSec + minorSec;
+  if (!(total > 0)) return { key, evidence: null };
+  const evidence = {
+    tonicMajorSec: Math.round(majorSec * 100) / 100,
+    tonicMinorSec: Math.round(minorSec * 100) / 100,
+    chromaMode: key.mode,
+  };
+  const impliedMode = minorSec > majorSec ? 'minor' : 'major';
+  if (impliedMode === key.mode) return { key: { ...key, evidence }, evidence };
+  return {
+    key: {
+      ...key,
+      mode: impliedMode,
+      name: `${key.tonic} ${impliedMode === 'major' ? '大调' : '小调'}`,
+      modeAdjusted: true,
+      evidence,
+    },
+    evidence,
+  };
+}
+
+/**
  * 逐帧估计和弦，平滑后合并为和弦段，并统计常见进行与调内比例。
  */
 function buildHarmony(frames, key, options, sampleRate, hopSize, duration) {
@@ -1072,6 +1152,10 @@ function buildHarmony(frames, key, options, sampleRate, hopSize, duration) {
   // 过滤过短片段（少于 2 帧或短于 0.15 秒）
   const kept = segments.filter((item) => item.frames >= 2 && item.end - item.start >= 0.15);
 
+  // 调式以主和弦三音为准，色度轮廓只作参考（见 reconcileKeyMode）
+  const reconciled = reconcileKeyMode(key, kept);
+  const chordKey = reconciled.key;
+
   let totalDuration = 0;
   let majorDuration = 0;
   let minorDuration = 0;
@@ -1079,7 +1163,7 @@ function buildHarmony(frames, key, options, sampleRate, hopSize, duration) {
 
   const chords = kept.map((item) => {
     const chordDuration = item.end - item.start;
-    const { roman, diatonic } = romanForChord(item.root, item.quality, key);
+    const { roman, diatonic } = romanForChord(item.root, item.quality, chordKey);
     totalDuration += chordDuration;
     if (item.quality === 'major') majorDuration += chordDuration;
     else minorDuration += chordDuration;
@@ -1145,9 +1229,9 @@ function buildHarmony(frames, key, options, sampleRate, hopSize, duration) {
 
   // 调外音能量占比（变化音程度）
   let chromaticRatio = null;
-  if (key) {
-    const tonicPc = NOTE_NAMES.indexOf(key.tonic);
-    const scale = key.mode === 'major' ? MAJOR_SCALE : MINOR_SCALE;
+  if (chordKey) {
+    const tonicPc = NOTE_NAMES.indexOf(chordKey.tonic);
+    const scale = chordKey.mode === 'major' ? MAJOR_SCALE : MINOR_SCALE;
     const scaleSet = new Set(scale.map((step) => (step + tonicPc) % 12));
     let outside = 0;
     let total = 0;
@@ -1167,6 +1251,8 @@ function buildHarmony(frames, key, options, sampleRate, hopSize, duration) {
     progression,
     topChords,
     transitions,
+    // 和声层自己校准过的调性：调用方要用它替换色度估计，两处不能各说一套
+    key: chordKey,
     majorTriadRatio: totalDuration > 0 ? majorDuration / totalDuration : 0,
     minorTriadRatio: totalDuration > 0 ? minorDuration / totalDuration : 0,
     diatonicRatio: totalDuration > 0 ? diatonicDuration / totalDuration : 0,
@@ -2229,7 +2315,17 @@ export function analyzeChannelData(channelData, sampleRate, userOptions = {}) {
   for (let f = 0; f < frameCount; f++) {
     const start = f * hop;
     const view = data.subarray(start, start + N);
-    const res = analyzeFrame(view, sampleRate, options, state, options.pitchEnabled, false);
+    // 色度用居中的长窗（分辨率够分开低音区半音），其余特征仍用 N 点帧
+    let chromaView = null;
+    if (data.length >= state.chromaSize) {
+      const center = start + N / 2;
+      const chromaStart = Math.max(
+        0,
+        Math.min(Math.round(center - state.chromaSize / 2), data.length - state.chromaSize),
+      );
+      chromaView = data.subarray(chromaStart, chromaStart + state.chromaSize);
+    }
+    const res = analyzeFrame(view, sampleRate, options, state, options.pitchEnabled, false, chromaView);
     res.time = (start + N * 0.5) / sampleRate;
     frames[f] = res;
 
@@ -2372,12 +2468,15 @@ export function analyzeChannelData(channelData, sampleRate, userOptions = {}) {
   const duration = data.length / sampleRate;
   const melody = buildMelody(frames, sampleRate, hop, duration);
   const harmony = buildHarmony(frames, key, options, sampleRate, hop, duration);
+  // 和声层可能按主和弦改判过调式；以它为准，避免“调性说大调、进行里写满 i”这种自相矛盾
+  const resolvedKey = harmony.key || key;
+  delete harmony.key;
   const rhythm = buildRhythm(frames, sampleRate, hop, duration);
   const dynamics = buildDynamics(frames);
   const instruments = estimateInstruments({ timbre, pitch, melody, frames });
   const instrumentTimeline = buildInstrumentTimeline({ frames, melody, duration }, options);
   const emotion = buildEmotion({
-    key,
+    key: resolvedKey,
     timbre,
     melody,
     harmony,
@@ -2393,7 +2492,7 @@ export function analyzeChannelData(channelData, sampleRate, userOptions = {}) {
     duration,
     sampleRate,
     frameCount,
-    key,
+    key: resolvedKey,
     chroma,
     pitch,
     timbre,
