@@ -745,6 +745,7 @@ $env:SILK_SAMPLE_RATE = "16000"
 - Koishi / Discord / Telegram / WeChat 适配器：0.5.9
 - Mirai 插件描述：0.5.9
 - `integrations/deepseek-harness`：0.5.9
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.5.9
 - `integrations/workbuddy`：0.5.9
 - `trae-plugin`：0.5.9
 - `manifest.json` / `AGENTS.md`：0.5.9
