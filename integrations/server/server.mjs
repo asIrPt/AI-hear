@@ -25,6 +25,15 @@
  *       "b": { "audioBase64": "...", "filename": "b.mp3" }
  *     }
  *     只比测量量（构念/表示/状态/交接），不产出情感或标签；响应 { ok, version, result }
+ *   POST /prosody
+ *     {
+ *       "audioBase64": "...",     // 与 url 二选一；语音输入直接喂这里
+ *       "url": "https://...",
+ *       "filename": "voice.m4a",
+ *       "asr": true
+ *     }
+ *     语音口径：语速 / 停顿 / 音高起伏 / 音量变化 / 重音，
+ *     不报调性、和弦与情感标签；响应 { ok, text, prosody, asr }
  */
 import http from 'node:http';
 import { buildArtifact, compareArtifacts } from './compare-core.mjs';
@@ -37,10 +46,11 @@ import {
   hasFfmpeg,
 } from './analyze-core.mjs';
 import { fetchMedia } from './download.mjs';
+import { buildProsody } from './prosody-core.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.6.5';
+const VERSION = '0.6.6';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 /** /compare 要同时收两个文件（base64 后约 1.4 倍），单独放宽请求体上限 */
@@ -146,6 +156,60 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, version: VERSION, result: compareArtifacts(artifacts.a, artifacts.b) });
     } catch (err) {
       console.error('[compare]', err);
+      return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/prosody') {
+    try {
+      const raw = await readBody(req);
+      const payload = JSON.parse(raw.toString('utf8') || '{}');
+      const urlInput = typeof payload.url === 'string' ? payload.url.trim() : '';
+      if (!payload.audioBase64 && !urlInput) throw new Error('缺少 audioBase64（或传 url）');
+
+      let audio;
+      let filename = payload.filename || 'voice.bin';
+      let source = null;
+      if (urlInput) {
+        const media = await fetchMedia(urlInput);
+        audio = media.buffer;
+        filename = payload.filename || media.filename;
+        source = { url: urlInput, via: media.via };
+      } else {
+        audio = Buffer.from(payload.audioBase64, 'base64');
+      }
+      if (!audio.length) throw new Error('媒体数据为空');
+      if (audio.length > MAX_AUDIO) throw new Error('媒体文件过大（音频/视频上限 40MB）');
+
+      // 语音口径：hop 缩到 1024 让停顿有更好的时间分辨率；音高上限收到 600 Hz 并开子八度修正
+      const { analysis, asr } = await analyzeBuffer({
+        buffer: audio,
+        filename,
+        asr: payload.asr !== false,
+        asrUrl: payload.asrUrl,
+        instruments: false,
+        vocal: false,
+        options: {
+          frameSize: 4096,
+          hopSize: 1024,
+          minFrequency: 65,
+          maxFrequency: 600,
+          octaveFold: true,
+        },
+      });
+      const { text, prosody } = buildProsody(analysis, asr);
+      return send(res, 200, {
+        ok: true,
+        version: VERSION,
+        text,
+        prosody,
+        asr: asr
+          ? { language: asr.language || null, text: asr.text || '', error: asr.error || null }
+          : null,
+        source,
+      });
+    } catch (err) {
+      console.error('[prosody]', err);
       return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
     }
   }

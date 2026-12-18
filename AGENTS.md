@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.6.5**
+当前版本：**0.6.6**
 
 ## 0. 先决条件
 
@@ -80,6 +80,7 @@ node setup.mjs
 工具名：
 
 - `mcp__ai-hear__analyze_music`（参数：`file_path` 或 `url`，可选 `lrc_path`、`asr`、`asr_url`、`title`、`artist`、`detail` 默认 minimal、`vocal` 默认 false、`vocal_source`、`image` 默认 false）
+- `mcp__ai-hear__analyze_prosody`（参数：`file_path`，可选 `asr` 默认 true、`asr_url`、`endpoint`；语音输入走这个，返回语速/停顿/音高起伏/音量变化/重音 + ASR 文本）
 - `mcp__ai-hear__music_analyzer_health`
 - `mcp__ai-hear__music_analyzer_start`（参数：可选 `port`）
 - `mcp__ai-hear__query_analysis`（参数：`file_path`、`start`、`end` 单次最多 120 秒、可选 `asr` / `vocal` / `sections`）
@@ -189,7 +190,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.6.5","ffmpeg":true}
+{"ok":true,"version":"0.6.6","ffmpeg":true}
 ```
 
 ### HTTP 接口（不走 MCP 时）
@@ -197,12 +198,13 @@ node server.mjs
 - `POST /analyze`：分析单个文件，`detail` 为 `full` / `compact` / `minimal`；`full` 与 `compact` 都带 `windows` 逐窗时间线。也可以不传 `audioBase64` 改传 `url`（直链或平台页面，页面需 yt-dlp），由服务端抓取后分析，响应多一个 `source` 说明走的是 `direct` 还是 `yt-dlp`，以及有没有拿到视频简介。歌词取用顺序：`lrc` 参数 → **视频人工字幕轨**（`yt-dlp --write-subs`，只取人工字幕，不算平台自动字幕；`lyrics.source = "subtitles"`）→ 在线歌词库（LRCLIB → 网易云，`source = "lrclib"` / `"netease"`）→ **视频简介里贴的歌词**（文字取自简介，时间轴由 ASR 配，`source = "description"`）→ ASR 全文识别。在线库匹配是硬性的：歌名归一化相等或互为包含、时长差 ≤ 5 秒，歌手只在调用方明确给出时才算硬条件（对不上就换源，猜测出来的歌手只用于优选），否则静默回落（宁可 ASR 也不错配）。平台标题会先清洗（取《》内文本、去【】与"官方 MV/高音质/4K Hi-Res"尾巴、按 `歌名_歌手` 拆分、丢弃超长候选），视频投稿人不当歌手。`LYRICS_PROVIDERS` 控制源顺序（默认 `lrclib,netease`），`NETEASE_HOST` 可指向自建反代。硬字幕（烧在画面里的字）不做 OCR。
 - 传 `url` 时先看返回的 `content-type`：`text/html` 一律当页面交给 yt-dlp（哪怕 URL 以 `.mp3` 结尾，登录页/失效页就长这样）。SSRF 校验覆盖字面主机名、DNS 解析结果和每一次跳转（跳转自己跟，不用 fetch 自动跟随），要抓本机/内网必须显式设 `AI_HEAR_ALLOW_PRIVATE_URL=1`。
 - `POST /compare`：只比测量量，不跑 ASR / 分轨，不产出情感或标签。
-
 ```json
 {"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}
 ```
 
-返回 `{ "ok": true, "version": "0.6.5", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+返回 `{ "ok": true, "version": "0.6.6", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+
+- `POST /prosody`：**语音输入用**。请求体与 `/analyze` 同构（`audioBase64` 或 `url`），返回 `{ ok, text, prosody, asr }`。口径是语音而不是音乐：语速（整段与发声段内分开给）、停顿次数/时长/最长一次、音高（中位、音域 5–95 分位、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词。**不报调性、和弦、情感标签**——那些构念在朗读上没有意义。帧参数固定为 hop 1024、音高上限 600 Hz、开子八度修正；停顿判据是「比语音电平（RMS 90 分位）低 20 dB、持续 ≥0.25 秒」，首尾空白不算停顿。时长低于约 10 秒时 `loudness.trend` 不可靠。MCP 工具名为 `analyze_prosody`。
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
 
@@ -299,7 +301,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.6.5",
+  "version": "0.6.6",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -326,6 +328,6 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.6.5`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.6.6`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
 
 推进规则：新增构念 / 新层走 minor，修 bug 与补端点走 patch；**发布前不允许留已知降级构念**（某条构念在真实入口上永远不可比，等同没实现）。服务重启后 `/health` 的版本要与记录里的 `analyzedBy` 一致；`impl` 只代表关系层，不代表测量侧。

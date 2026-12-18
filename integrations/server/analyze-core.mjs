@@ -50,7 +50,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.6.5 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.6.6 (+https://github.com/asIrPt/ai-hear)';
 /**
  * 歌词源顺序。每个源都可以单独关掉——这类接口随时会加登录或改签名，
  * 坏一个不该拖垮整条取词链。默认 LRCLIB（无鉴权、结构稳定）+ 网易云（中文覆盖好）。
@@ -1293,7 +1293,7 @@ export async function analyzeBuffer({
     }
 
     const analysisOptions = { frameSize: 4096, hopSize: 2048 };
-    for (const key of ['frameSize', 'hopSize', 'minFrequency', 'maxFrequency', 'curveWindowSec', 'instrumentWindowSec']) {
+    for (const key of ['frameSize', 'hopSize', 'minFrequency', 'maxFrequency', 'curveWindowSec', 'instrumentWindowSec', 'octaveFold']) {
       if (options && options[key] != null) analysisOptions[key] = options[key];
     }
 

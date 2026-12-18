@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.6.5**
+> 当前版本：**0.6.6**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -20,6 +20,7 @@
 - **情感推断**：愉悦度、唤醒度、紧张度、温暖度，以及欢快明亮/温柔抒情/忧郁感伤等倾向；头名与次名差距小于 8 分时视为并列，文本里同时给出两个标签（`ambiguous=true`）
 - **极短素材**：时长不足 8 秒（4 小节 4/4 拍 @ 120 BPM，约一个乐句）时，结果里多一个 `shortClip` 字段与一句说明——调性靠和弦统计、情绪靠音色与节奏统计，短于一个乐句这些量都还在但没有统计意义，只标注、不屏蔽
 - **歌词对齐**：解析 LRC，逐句对齐旋律、和弦、响度
+- **语气分析**：`POST /prosody`（MCP 工具 `analyze_prosody`）把测量换成语音口径——语速（整段与发声段内分开给）、停顿次数与时长、音高起伏（中位音高 / 音域 / 波动 / 轮廓 / 句尾）、音量变化与重音词，附 ASR 文本。给语音输入用：ASR 只告诉你「说了什么」，它额外告诉你「怎么说的」。这一路不报调性、和弦与情感标签——那些是音乐构念，套在朗读上没有意义
 - **格式支持**：WAV、SILK（QQ/微信语音）内置解码；MP3/OGG/FLAC/M4A/AMR 等音频和 MP4/MOV/MKV/WEBM 等视频容器通过 ffmpeg 解码（视频自动抽音轨）
 - **链接直听**：给一个 URL 就能听——直链自己下载，B站/YouTube/抖音等页面交给 yt-dlp 解析出音频再分析（`/analyze` 传 `url`，MCP 工具传 `url`）
 
@@ -37,7 +38,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.6.5）
+├─ VERSION                  # 仓库版本（0.6.6）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -196,6 +197,7 @@ node setup.mjs
 工具名形如：
 
 - `mcp__ai-hear__analyze_music`
+- `mcp__ai-hear__analyze_prosody`
 - `mcp__ai-hear__music_analyzer_health`
 - `mcp__ai-hear__music_analyzer_start`
 - `mcp__ai-hear__query_analysis`
@@ -384,7 +386,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.6.5","ffmpeg":true}
+{"ok":true,"version":"0.6.6","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -425,7 +427,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.6.5","ffmpeg":true}
+{"ok":true,"version":"0.6.6","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -515,6 +517,46 @@ curl -s http://127.0.0.1:8787/analyze -H 'content-type: application/json' \
 | `LYRICS_PROVIDERS` | `lrclib,netease` | 歌词源顺序，留空或去掉某项即可关闭（这类接口会随时加登录/改签名，坏一个不该拖垮整条链） |
 | `NETEASE_HOST` | `https://music.163.com` | 可指向自建反代，绕开地区或频率限制 |
 | `NETEASE_TIMEOUT_MS` | `5000` | 网易云单次请求超时 |
+
+### `POST /prosody`（语气分析）
+
+给语音输入用的端点：ASR 只给“说了什么”，这里额外给“怎么说的”。请求体和 `/analyze` 同构，`audioBase64` 与 `url` 二选一：
+
+```bash
+curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
+  -d '{"audioBase64":"...","filename":"voice.m4a","asr":true}'
+```
+
+响应：
+
+```json
+{
+  "ok": true,
+  "version": "0.6.6",
+  "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
+  "prosody": {
+    "durationSec": 6.4,
+    "characters": 20,
+    "levels": { "speechDb": -23.7, "pauseDb": -43.7 },
+    "speechRate": { "perSecTotal": 3.14, "perSecSpeaking": 3.53, "speakingSec": 5.67 },
+    "pauses": { "count": 1, "totalSec": 0.3, "ratio": 0.05, "longestSec": 0.3, "leadingSec": 0.19, "trailingSec": 0.21, "detail": [] },
+    "pitch": { "medianHz": 122, "medianNote": "B2", "lowNote": "A2", "highNote": "G3", "rangeSemitones": 11, "variabilitySemitones": 2.9, "contour": "上行", "tailDeltaSemitones": -0.5, "frames": 61 },
+    "loudness": { "meanDb": -28, "peakDb": -6.2, "rangeDb": 24.1, "trend": "渐强", "variabilityDb": 8.9 },
+    "emphasis": [{ "word": "误", "f0DeltaSemitones": 2.5, "db": -25.7 }],
+    "text": "人生误判要修,…"
+  },
+  "asr": { "language": "zh", "text": "人生误判要修,极短音笔要加备注,这两条都要做。" }
+}
+```
+
+口径说明：
+
+- **语速给两个数**：整段（含停顿）与发声段内。只给前者会把“说得慢”和“停顿多”混成一件事。
+- **停顿**：比语音电平（RMS 90 分位）低 20 dB 以上、持续 ≥0.25 秒才算；首尾空白单独统计，不算停顿。句内换气常短于 0.25 秒，会漏。
+- **音高**：只统计清晰度 ≥0.6 的帧，并剔除离中位数超过一个八度的离群帧（语音上自相关偶发跳高八度）；音域取 5–95 分位，句尾看时间上的最后 0.4 秒，不是“最高的那几个音”。
+- **重音**：按 ASR 词级时间戳逐词比基线，音高高出 2 半音或响度高出 4 dB 以上算加重。
+- **不报调性、和弦与情感标签**：那些是音乐构念，套在朗读上没有意义。
+- 时长低于约 10 秒时 `loudness.trend`（渐强/渐弱）不可靠，它是对整段做线性回归。
 
 ### Node 调用示例
 
@@ -778,18 +820,18 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.6.5**，见根目录 `VERSION`。
+当前仓库版本 **0.6.6**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.6.5
-- `integrations/server/package.json`：0.6.5
-- `integrations/asr`：0.6.5
-- Koishi / Discord / Telegram / WeChat 适配器：0.6.5
-- Mirai 插件描述：0.6.5
-- `integrations/deepseek-harness`：0.6.5
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.5
-- `integrations/workbuddy`：0.6.5
-- `trae-plugin`：0.6.5
-- `manifest.json` / `AGENTS.md`：0.6.5
+- `package.json`（分析内核）：0.6.6
+- `integrations/server/package.json`：0.6.6
+- `integrations/asr`：0.6.6
+- Koishi / Discord / Telegram / WeChat 适配器：0.6.6
+- Mirai 插件描述：0.6.6
+- `integrations/deepseek-harness`：0.6.6
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.6
+- `integrations/workbuddy`：0.6.6
+- `trae-plugin`：0.6.6
+- `manifest.json` / `AGENTS.md`：0.6.6
 
 ## 已知限制
 

@@ -22,13 +22,20 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.6.5';
+const VERSION = '0.6.6';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
   return value.endsWith('/analyze')
     ? `${value.slice(0, -'/analyze'.length)}/health`
     : `${value}/health`;
+}
+
+function prosodyUrl(endpoint) {
+  const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
+  return value.endsWith('/analyze')
+    ? `${value.slice(0, -'/analyze'.length)}/prosody`
+    : `${value}/prosody`;
 }
 
 /** 只有本机地址才自动拉起服务，远程/容器地址不动 */
@@ -192,6 +199,51 @@ async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, titl
     return data;
   } catch (err) {
     if (err && err.name === 'AbortError') throw new Error(link ? '分析超时（600 秒）' : '分析超时（300 秒）');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 语气分析：语音文件 → /prosody。与 analyzeFile 的区别是它不关心调性/和弦，
+ * 只取语速、停顿、音高起伏、音量变化与重音。
+ */
+async function analyzeProsody(filePath, endpoint, asr = true, asrUrl) {
+  const absolute = path.resolve(filePath);
+  const stat = await fs.stat(absolute).catch(() => null);
+  if (!stat || !stat.isFile()) throw new Error(`媒体文件不存在：${absolute}`);
+  if (stat.size > MAX_FILE_BYTES) {
+    throw new Error(`媒体文件过大（上限 ${Math.round(MAX_FILE_BYTES / 1024 / 1024)}MB）：${absolute}`);
+  }
+  const buffer = await fs.readFile(absolute);
+
+  const health = await ensureService(endpoint);
+  if (!health) {
+    throw new Error(
+      `分析服务不可用：${endpoint || DEFAULT_ENDPOINT}。请先调用 music_analyzer_start，或运行 docker compose up -d / node integrations/server/server.mjs`,
+    );
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 300000);
+  try {
+    const response = await fetch(prosodyUrl(endpoint), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        audioBase64: buffer.toString('base64'),
+        filename: path.basename(absolute),
+        asr: asr !== false,
+        asrUrl,
+      }),
+    });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || '语气分析返回异常');
+    return data;
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new Error('语气分析超时（300 秒）');
     throw err;
   } finally {
     clearTimeout(timer);
@@ -426,6 +478,31 @@ server.registerTool(
         }
       }
       return { content };
+    } catch (err) {
+      return errorResult(err && err.message ? err.message : String(err));
+    }
+  },
+);
+
+server.registerTool(
+  'analyze_prosody',
+  {
+    title: '分析语音的语气（语速/停顿/音高起伏/音量变化）',
+    description:
+      '分析一段语音的语气，而不是它说了什么。返回语速（整段与发声段内）、停顿次数与时长、音高（中位音高、音域、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词，并附 ASR 文本。语音输入走这个工具：它给出的“怎么说的”是纯文本 ASR 拿不到的。只报测量，不替用户下结论：把数值翻译成听感时要标出是推测。',
+    inputSchema: {
+      file_path: z.string().describe('语音文件的绝对路径（m4a / mp3 / wav / ogg 等）'),
+      asr: z.boolean().optional().describe('是否同时跑语音识别拿文本与词级时间戳，默认 true'),
+      asr_url: z.string().optional().describe('可选，ASR 服务地址，默认 http://127.0.0.1:8790/transcribe'),
+      endpoint: z.string().optional().describe('可选，分析服务地址，默认 http://127.0.0.1:8787/analyze'),
+    },
+  },
+  async ({ file_path, asr, asr_url, endpoint }) => {
+    if (!file_path) return errorResult('需要 file_path');
+    try {
+      const data = await analyzeProsody(file_path, endpoint, asr, asr_url);
+      const spoken = data.asr && data.asr.text ? `转写：${data.asr.text}\n\n` : '';
+      return { content: [{ type: 'text', text: `${spoken}${data.text}\n\n${JSON.stringify(data.prosody)}` }] };
     } catch (err) {
       return errorResult(err && err.message ? err.message : String(err));
     }
