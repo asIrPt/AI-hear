@@ -50,7 +50,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.6.4 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.6.5 (+https://github.com/asIrPt/ai-hear)';
 /**
  * 歌词源顺序。每个源都可以单独关掉——这类接口随时会加登录或改签名，
  * 坏一个不该拖垮整条取词链。默认 LRCLIB（无鉴权、结构稳定）+ 网易云（中文覆盖好）。
@@ -73,6 +73,11 @@ const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
 );
+/**
+ * 极短素材的提示阈值：4 小节 4/4 拍 @ 120 BPM ≈ 8 秒，也就是一个乐句的最小长度。
+ * 调性、速度、情绪都要靠一个乐句以上的统计，短于此只标注、不屏蔽。
+ */
+const SHORT_CLIP_SEC = 8;
 
 /** 检查 ffmpeg 是否可用 */
 export async function hasFfmpeg(ffmpegPath = DEFAULT_FFMPEG) {
@@ -619,15 +624,23 @@ function stemInstrumentVerdict(stemInstruments) {
  */
 function buildVocalProfile(analysis, stemInstruments = null) {
   const pitch = analysis.pitch || {};
-  const voiced = (pitch.timeline || []).filter((point) => point.voiced && point.frequency > 0);
+  const points = pitch.timeline || [];
+  const voiced = points.filter((point) => point.voiced && point.frequency > 0);
   const voicedRatio = pitch.voicedRatio || 0;
+  /**
+   * 分母只数发声帧：analyzeFrame 对静音帧根本不跑音高，静音帧不会进 timeline。
+   * 用全曲帧数当分母等于用「素材里有多少停顿」来否证人声——
+   * 3 秒语音、前奏很长的歌都会被算成「没有人声」。
+   */
+  const voicedShare = points.length ? voiced.length / points.length : 0;
   const medianHz = pitch.medianFrequency || 0;
 
   // 纯音乐的人声轨里往往是乐器串音：持续发声比例低，或音高超出人声常见范围
-  if (!voiced.length || voicedRatio < 0.3 || medianHz < 80 || medianHz > 600) {
+  if (!voiced.length || voicedShare < VOICE_PROFILE.minTrackVoicedShare || medianHz < 80 || medianHz > 600) {
     return {
       available: false,
       reason: '未检测到明显人声',
+      voicedShare: round(voicedShare, 3),
       voicedRatio: round(voicedRatio, 3),
       medianHz: round(medianHz, 1),
     };
@@ -639,6 +652,7 @@ function buildVocalProfile(analysis, stemInstruments = null) {
       available: false,
       reason: `未检测到明显人声（人声轨更像${instrumental.name}）`,
       likelyInstrument: instrumental,
+      voicedShare: round(voicedShare, 3),
       voicedRatio: round(voicedRatio, 3),
       medianHz: round(medianHz, 1),
     };
@@ -700,6 +714,7 @@ function buildVocalProfile(analysis, stemInstruments = null) {
       femaleFloorMinHz: VOICE_PROFILE.femaleFloorMinHz,
     },
     dualRegisterShare: round(dualRegisterShare, 2),
+    voicedShare: round(voicedShare, 2),
     stableShare: round(sustain.stableShare, 2),
     style: spoken ? 'rap/spoken' : 'sung',
     profileRev: VOICE_PROFILE_VER,
@@ -719,6 +734,7 @@ function buildVocalProfile(analysis, stemInstruments = null) {
     medianHz: round(medianHz, 1),
     medianNote: noteFromMidi(medianMidi),
     pitchRange,
+    voicedShare: round(voicedShare, 3),
     voicedRatio: round(pitch.voicedRatio, 3),
     vibrato: estimateVibrato(pitch.timeline || []),
     breathiness: round(breathiness, 2),
@@ -1282,6 +1298,17 @@ export async function analyzeBuffer({
     }
 
     const analysis = analyzeChannelData(decoded.pcm, decoded.sampleRate, analysisOptions);
+    /**
+     * 极短素材只标注、不屏蔽结果：调性靠和弦统计、情绪靠音色与节奏统计，
+     * 短于一个乐句时这些量都还在，但没有统计意义，直接给数字会被人当真。
+     */
+    if (analysis.duration > 0 && analysis.duration < SHORT_CLIP_SEC) {
+      analysis.shortClip = {
+        durationSec: Math.round(analysis.duration * 10) / 10,
+        thresholdSec: SHORT_CLIP_SEC,
+        note: `素材过短（不足 ${SHORT_CLIP_SEC} 秒），调性、速度、情绪的依据不足，仅供参考`,
+      };
+    }
     let alignment = lrc && String(lrc).trim() ? alignLyrics(analysis, parseLRC(lrc)) : null;
     let asrResult = null;
     let lyricsLookup = null;
@@ -1474,6 +1501,7 @@ function fmtDuration(seconds) {
 
 function buildText(result) {
   const lines = [`《${result.file}》 ${fmtDuration(result.durationSec)}`];
+  if (result.shortClip) lines.push(`注意：${result.shortClip.note}`);
   if (result.key) {
     const keyNote = result.key.modeAdjusted
       ? `，按主和弦三音改判（色度轮廓给的是${result.key.evidence.chromaMode === 'major' ? '大调' : '小调'}）`
@@ -1609,6 +1637,7 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
     file: filename,
     durationSec: num(analysis.duration, 1),
     sampleRate: analysis.sampleRate,
+    shortClip: analysis.shortClip || null,
     key: analysis.key
       ? {
           name: analysis.key.name,
@@ -1835,6 +1864,7 @@ export function buildCompactSummary(
   const result = {
     file: filename,
     durationSec: num(analysis.duration, 1),
+    shortClip: analysis.shortClip || null,
     key: analysis.key
       ? { name: analysis.key.name, confidence: num(analysis.key.confidence) }
       : null,
@@ -1960,6 +1990,7 @@ export function buildMinimalSummary(analysis, alignment, filename = 'audio', asr
   const result = {
     file: filename,
     durationSec: num(analysis.duration, 1),
+    shortClip: analysis.shortClip || null,
     key: key ? { name: key.name, confidence: num(key.confidence) } : null,
     bpm: analysis.rhythm.bpm ? Math.round(analysis.rhythm.bpm) : null,
     tempo: analysis.rhythm.tempoLabel,
@@ -2012,6 +2043,7 @@ export function buildMinimalSummary(analysis, alignment, filename = 'audio', asr
   };
 
   const parts = [`《${filename}》 ${minutes}:${seconds}`];
+  if (analysis.shortClip) parts.push(`素材过短（不足 ${SHORT_CLIP_SEC} 秒），调性/情绪仅供参考`);
   if (key) parts.push(`${key.name}（${Math.round((key.confidence || 0) * 100)}%）`);
   if (analysis.rhythm.bpm) parts.push(`${analysis.rhythm.tempoLabel} ≈ ${Math.round(analysis.rhythm.bpm)} BPM`);
   if (timbre.labels) parts.push(`音色${timbre.labels.brightness}`);

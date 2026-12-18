@@ -8,7 +8,7 @@
  */
 
 export const VOICE_PROFILE = Object.freeze({
-  rev: 1,
+  rev: 2,
   /**
    * 音区下限取 5% 分位。2% 分位容易被单帧倍频/气息噪声拉低，
    * 5% 表示“确实稳定唱到过的最低音”。分位点只由抗离群决定，不随曲目调整。
@@ -34,6 +34,14 @@ export const VOICE_PROFILE = Object.freeze({
   registerHighMinHz: 440,
   /** 有声占比低于此值的窗口算无人声 */
   minVoicedRatio: 0.2,
+  /**
+   * 整轨「有没有人声」的门槛，分母只数发声帧（过静音阈值的帧），
+   * 不是全曲帧数——静音帧根本不参与音高检测，把它们算进分母，
+   * 等于用「素材里有多少停顿」来否证人声：3 秒语音、前奏长的歌都会被误判成没有人声。
+   * 数值与窗口级 minVoicedRatio 取同一个数：同一个量在不同粒度用同一把尺，
+   * 分岔就得多编一个理由。
+   */
+  minTrackVoicedShare: 0.2,
   /**
    * 双音区交替：同一窗口出现两个音高簇（相距 7–16 半音，排除 11–13 的八度关系），
    * 各占 ≥ 20%，且窗内交替 ≥ 4 次。只说明“这里有两个高度在来回切换”，
@@ -67,6 +75,17 @@ export const VOICE_PROFILE = Object.freeze({
 
 /** 构念清单：只登记能落到数值或判定标签的量，knownFailure 写失效方向。 */
 export const VOICE_CONSTRUCTS = Object.freeze([
+  {
+    id: 'vocal.availability',
+    unit: 'ratio 0-1',
+    series: 'pitch.timeline（只含过静音阈值的帧）里 voiced 帧的占比',
+    formula: 'voicedFrames / activeFrames < VOICE_PROFILE.minTrackVoicedShare → 未检测到明显人声',
+    source: '与窗口级 minVoicedRatio(0.2) 取同一个数：同一个量在不同粒度用同一把尺，不由单个样本反推',
+    knownFailure: [
+      '持续噪声/乐器串音的基频清晰度若足够高，仍可能被判为有人声',
+      '只说「没有稳定基频」，不能证明「一定没有人声」：气声、耳语、极端沙哑会推翻这条判断',
+    ],
+  },
   {
     id: 'vocal.floor_hz',
     unit: 'Hz',

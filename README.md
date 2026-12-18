@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.6.4**
+> 当前版本：**0.6.5**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -12,12 +12,13 @@
 - **调性**：12 音级色谱 + Krumhansl-Schmuckler 轮廓，输出大小调、置信度与候选；色度用 8192 点长窗计算（44.1 kHz 下 4096 点只有 10.8 Hz/bin，低音区的小三度 B 与大三度 A# 差不到一个 bin，会把和弦系统性判成大三、调性系统性判成大调）。调式还会与和弦层互校：主和弦的三音过半落在另一端时以和弦为准改判，并在结果里标 `modeAdjusted`
 - **音色**：频谱质心、滚降、平坦度、带宽、频谱通量、过零率、谐波能量比、奇偶谐波比
 - **乐器推测**：结合频谱分布、谐波结构、起音瞬态与持续音特征，推测钢琴、吉他、弦乐、贝斯、管乐、合成器、鼓/打击乐等主要乐器及候选；ASR 服务可用时改用 AudioSet AST 模型按 10 秒逐段识别，输出“0:10–0:20 笛子/长笛”这样的乐器时间线，避免整曲平均把中段乐器冲淡。分轨默认用 `htdemucs_6s` 额外拆出吉他/钢琴两轨，减少“吉他听成钢琴”；分轨不可用时会退回整曲分类，此时 `instrumentTimelineSource=ast-whole`，摘要里会写「整曲分类：分轨不可用」
-- **人声分析**：`vocal: true` 时用 Demucs 分离人声轨，单独分析性别、音域、平均音高、颤音、气声比例与演唱情感，并按 10 秒窗给出**音区时间线**（低音区 / 中音区 / 高音区 / 双音区交替）。性别是整条轨的属性，只判一次：看音区 5% 分位（稳定唱到的最低音）落在哪——< 150 Hz（≈D3，男高音常用最低音 C3 上方一个半音）判男声，> 195 Hz（≈G3，女低音常用最低音 E3 上方约三个半音）判女声，中间的 150–195 Hz 是两性重叠区，一律输出“中性/未定”；双音区交替覆盖过半窗口时同样未定（此时下限只反映较低的那个声部）。音区边界用音名锚点 A3 = 220 Hz、A4 = 440 Hz，不随曲目移动。“双音区交替”只说明这里有两个高度在来回切换，不声称两个人在唱——单靠基频分不出对唱与旋律在两个和弦音之间往返。分位点、阈值、音区边界都登记在 `integrations/server/vocal-construct.mjs` 的构念表里，`rev` 随结果输出，改数字必须升 rev。若音高稳定段（±50 音分内保持 ≥0.3 秒）占比不到一半，判为**说唱/念白**：此时音高轨迹由辅音和鼓点串音主导，音区时间线与声部结论都不输出，只报 `style: "说唱/念白"` 和原因。分离出的人声轨若被 AST 判成弦乐/管乐/钢琴等持续音乐器，会输出“未检测到明显人声（人声轨更像弦乐）”并附 `likelyInstrument`；清唱会跳过乐器结论直接用原音频分析，`vocal_source=mix|original` 可强制来源。结论带 `genderEvidence`（下限音名与 Hz、分位点、阈值、双音区占比、判据版本）。纯音乐会直接判成“未检测到明显人声”
+- **人声分析**：`vocal: true` 时用 Demucs 分离人声轨，单独分析性别、音域、平均音高、颤音、气声比例与演唱情感，并按 10 秒窗给出**音区时间线**（低音区 / 中音区 / 高音区 / 双音区交替）。性别是整条轨的属性，只判一次：看音区 5% 分位（稳定唱到的最低音）落在哪——< 150 Hz（≈D3，男高音常用最低音 C3 上方一个半音）判男声，> 195 Hz（≈G3，女低音常用最低音 E3 上方约三个半音）判女声，中间的 150–195 Hz 是两性重叠区，一律输出“中性/未定”；双音区交替覆盖过半窗口时同样未定（此时下限只反映较低的那个声部）。音区边界用音名锚点 A3 = 220 Hz、A4 = 440 Hz，不随曲目移动。“双音区交替”只说明这里有两个高度在来回切换，不声称两个人在唱——单靠基频分不出对唱与旋律在两个和弦音之间往返。分位点、阈值、音区边界都登记在 `integrations/server/vocal-construct.mjs` 的构念表里，`rev` 随结果输出，改数字必须升 rev。若音高稳定段（±50 音分内保持 ≥0.3 秒）占比不到一半，判为**说唱/念白**：此时音高轨迹由辅音和鼓点串音主导，音区时间线与声部结论都不输出，只报 `style: "说唱/念白"` 和原因。分离出的人声轨若被 AST 判成弦乐/管乐/钢琴等持续音乐器，会输出“未检测到明显人声（人声轨更像弦乐）”并附 `likelyInstrument`；清唱会跳过乐器结论直接用原音频分析，`vocal_source=mix|original` 可强制来源。结论带 `genderEvidence`（下限音名与 Hz、分位点、阈值、双音区占比、`voicedShare`、判据版本 `profileRev`）。判断“这条轨到底有没有人声”用的是 `voicedShare`：**分母只数发声帧**（过静音阈值的帧才参与音高检测），不是全曲帧数——用全曲帧数等于拿“素材里有多少停顿”去否证人声，3 秒语音、前奏很长的歌都会被误判成没有人声（`rev2` 修的就是这个）。纯音乐会直接判成“未检测到明显人声”
 - **频谱走势**：按时间窗计算频谱质心与高频能量曲线，输出趋势、波动、峰值位置和归一化签名；签名按各自均值归一化，适合区分平均值相同但走势不同的变奏
 - **旋律走向**：音高轮廓、级进/跳进比例、音程分布、音符密度
 - **和声走向**：和弦识别、罗马数字进行（如 `I → V → vi → IV`）、调内/变化音比例
 - **节奏与力度**：BPM、起音密度、节奏规整度、渐强/渐弱
 - **情感推断**：愉悦度、唤醒度、紧张度、温暖度，以及欢快明亮/温柔抒情/忧郁感伤等倾向；头名与次名差距小于 8 分时视为并列，文本里同时给出两个标签（`ambiguous=true`）
+- **极短素材**：时长不足 8 秒（4 小节 4/4 拍 @ 120 BPM，约一个乐句）时，结果里多一个 `shortClip` 字段与一句说明——调性靠和弦统计、情绪靠音色与节奏统计，短于一个乐句这些量都还在但没有统计意义，只标注、不屏蔽
 - **歌词对齐**：解析 LRC，逐句对齐旋律、和弦、响度
 - **格式支持**：WAV、SILK（QQ/微信语音）内置解码；MP3/OGG/FLAC/M4A/AMR 等音频和 MP4/MOV/MKV/WEBM 等视频容器通过 ffmpeg 解码（视频自动抽音轨）
 - **链接直听**：给一个 URL 就能听——直链自己下载，B站/YouTube/抖音等页面交给 yt-dlp 解析出音频再分析（`/analyze` 传 `url`，MCP 工具传 `url`）
@@ -36,7 +37,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.6.4）
+├─ VERSION                  # 仓库版本（0.6.5）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -383,7 +384,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.6.4","ffmpeg":true}
+{"ok":true,"version":"0.6.5","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -424,7 +425,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.6.4","ffmpeg":true}
+{"ok":true,"version":"0.6.5","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -484,7 +485,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 
 #### 用链接分析（`url`）
 
-直链（`.mp3/.mp4/.m4a/...` 或返回 `audio/*`、`video/*` 的地址）由服务自己下载，不需要额外依赖；平台页面（B站、YouTube、抖音等）交给 `yt-dlp` 解析成音频再分析。
+直链（`.mp3/.mp4/.m4a/...` 或返回 `audio/*`、`video/*` 的地址）由服务自己下载，不需要额外依赖；平台页面（B站、YouTube、抖音等）交给 `yt-dlp` 解析成音频再分析。判断依据是返回的 `content-type` 优先：`text/html` 一律当页面交给 yt-dlp，哪怕 URL 以 `.mp3` 结尾——登录页、失效页通常就是这种形态，把网页字节当音频送去分析只会得到一堆噪声。
 
 ```bash
 # 直链
@@ -503,7 +504,7 @@ curl -s http://127.0.0.1:8787/analyze -H 'content-type: application/json' \
 | `AI_HEAR_URL_LIMIT_MB` | `40` | 下载上限，与媒体上限一致 |
 | `AI_HEAR_URL_TIMEOUT` | `180` | 下载/解析超时秒数 |
 | `YT_DLP` | 自动探测 | yt-dlp 可执行文件路径 |
-| `AI_HEAR_ALLOW_PRIVATE_URL` | 未设置 | 设为 `1` 才允许抓本机/内网地址（默认拒绝，防 SSRF） |
+| `AI_HEAR_ALLOW_PRIVATE_URL` | 未设置 | 设为 `1` 才允许抓本机/内网地址（默认拒绝，防 SSRF；字面主机名、DNS 解析结果、以及每一次跳转都会校验，跳转自己跟而不是交给 fetch 自动跟随） |
 
 歌词的取用顺序是：`lrc` 参数 → **视频自带的人工字幕轨**（文本与时间轴都现成，`lyrics.source = "subtitles"`）→ 在线歌词库（LRCLIB → 网易云，`lyrics.source = "lrclib"` / `"netease"`）→ 视频简介里的歌词（文字取自简介，时间轴由 ASR 配，`lyrics.source = "description"`）→ ASR 全文识别。抓链接时用 `yt-dlp --write-subs` 只取人工字幕，不取平台自动字幕（那也是 ASR 产物，不比本地识别强）。
 
@@ -777,18 +778,18 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.6.4**，见根目录 `VERSION`。
+当前仓库版本 **0.6.5**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.6.4
-- `integrations/server/package.json`：0.6.4
-- `integrations/asr`：0.6.4
-- Koishi / Discord / Telegram / WeChat 适配器：0.6.4
-- Mirai 插件描述：0.6.4
-- `integrations/deepseek-harness`：0.6.4
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.4
-- `integrations/workbuddy`：0.6.4
-- `trae-plugin`：0.6.4
-- `manifest.json` / `AGENTS.md`：0.6.4
+- `package.json`（分析内核）：0.6.5
+- `integrations/server/package.json`：0.6.5
+- `integrations/asr`：0.6.5
+- Koishi / Discord / Telegram / WeChat 适配器：0.6.5
+- Mirai 插件描述：0.6.5
+- `integrations/deepseek-harness`：0.6.5
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.5
+- `integrations/workbuddy`：0.6.5
+- `trae-plugin`：0.6.5
+- `manifest.json` / `AGENTS.md`：0.6.5
 
 ## 已知限制
 

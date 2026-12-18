@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.6.4**
+当前版本：**0.6.5**
 
 ## 0. 先决条件
 
@@ -53,7 +53,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 
 同一服务还提供 `POST /instruments`：按 10 秒窗口返回乐器时间线（AudioSet AST，首次约 350MB 模型）。默认先用 Demucs 6 轨模型（`htdemucs_6s`）分轨再逐轨分类，额外拆出吉他/钢琴，避免吉他误判成钢琴；分析服务默认 `INSTRUMENTS_URL` 指向它，不可用时回退 JS 启发式。`INSTRUMENTS=0` 可关闭，`INSTRUMENT_STEMS=0` 关闭分轨，`INSTRUMENT_STEM_MODEL` 可换回 `htdemucs`，`INSTRUMENT_WINDOW_SEC` 调整分段秒数。分轨失败退回整曲分类时 `instrumentTimelineSource=ast-whole`，摘要会出现「整曲分类：分轨不可用」。AudioSet 词表没有琵琶、古筝、二胡等中文标签，这类乐器最多只能识别到“弹拨乐/管乐/弦乐”。
 
-`POST /vocal` 用 Demucs 分离人声轨并返回 16k 单声道 WAV 的 Base64；分析服务在 `vocal: true` 时调用它，输出性别、音域、平均音高、颤音、气声与演唱情感，并按 10 秒窗口给出音区时间线（低音区 / 中音区 / 高音区 / 双音区交替），`VOCAL_WINDOW_SEC` 可调窗口。**性别是整条轨的属性，只判一次**：看音区 5% 分位（稳定唱到的最低音）——< 150 Hz 判男声、> 195 Hz 判女声、150–195 Hz 为两性重叠区一律输出“中性/未定”；双音区交替覆盖过半窗口时也判未定。音区边界用音名锚点 A3 = 220 Hz、A4 = 440 Hz，不随曲目移动。“双音区交替”只描述有两个高度在来回切换，不声称两个人——基频分不出对唱与旋律往返。分位点、阈值、边界登记在 `integrations/server/vocal-construct.mjs` 的构念表里，`rev` 随结果输出（`genderEvidence.profileRev`），改数字必须升 rev。音高稳定段（±50 音分内保持 ≥0.3 秒）占比不到一半时判为**说唱/念白**：音区时间线与声部结论都不输出，只给 `style: "说唱/念白"` 与原因——说唱没有持续音，音高轨迹由辅音和鼓点串音主导，按音区判性别必然错。结论带 `genderEvidence` 便于核对。纯音乐会被判定为“未检测到明显人声”。分离出的人声轨还会按 10 秒窗自己做一次乐器分类（`stemInstruments`）：若多数窗口被判成弦乐/管乐/钢琴等持续音乐器、且没有歌声类标签，则输出 `未检测到明显人声（人声轨更像弦乐）` 并附 `likelyInstrument`——独奏弦乐会被 Demucs 收进 vocals，只按音高会被读成女声。识别到清唱（人声能量长期占主导）时会跳过乐器结论并直接用原音频分析；`vocal_source=mix|original` 可强制来源。`VOCAL_URL` 可改地址，`DEMUCS=0` 会关闭。
+`POST /vocal` 用 Demucs 分离人声轨并返回 16k 单声道 WAV 的 Base64；分析服务在 `vocal: true` 时调用它，输出性别、音域、平均音高、颤音、气声与演唱情感，并按 10 秒窗口给出音区时间线（低音区 / 中音区 / 高音区 / 双音区交替），`VOCAL_WINDOW_SEC` 可调窗口。**性别是整条轨的属性，只判一次**：看音区 5% 分位（稳定唱到的最低音）——< 150 Hz 判男声、> 195 Hz 判女声、150–195 Hz 为两性重叠区一律输出“中性/未定”；双音区交替覆盖过半窗口时也判未定。音区边界用音名锚点 A3 = 220 Hz、A4 = 440 Hz，不随曲目移动。“双音区交替”只描述有两个高度在来回切换，不声称两个人——基频分不出对唱与旋律往返。分位点、阈值、边界登记在 `integrations/server/vocal-construct.mjs` 的构念表里，`rev` 随结果输出（`genderEvidence.profileRev`），改数字必须升 rev。音高稳定段（±50 音分内保持 ≥0.3 秒）占比不到一半时判为**说唱/念白**：音区时间线与声部结论都不输出，只给 `style: "说唱/念白"` 与原因——说唱没有持续音，音高轨迹由辅音和鼓点串音主导，按音区判性别必然错。结论带 `genderEvidence` 便于核对。判断“这条轨有没有人声”用 `voicedShare`（`genderEvidence.voicedShare`）：**分母只数发声帧**，静音帧不参与音高检测也不进分母——用全曲帧数当分母等于拿“素材里有多少停顿”否证人声，3 秒语音和前奏很长的歌都会被误判成没有人声（`rev2` 修的就是这个）。纯音乐会被判定为“未检测到明显人声”。分离出的人声轨还会按 10 秒窗自己做一次乐器分类（`stemInstruments`）：若多数窗口被判成弦乐/管乐/钢琴等持续音乐器、且没有歌声类标签，则输出 `未检测到明显人声（人声轨更像弦乐）` 并附 `likelyInstrument`——独奏弦乐会被 Demucs 收进 vocals，只按音高会被读成女声。识别到清唱（人声能量长期占主导）时会跳过乐器结论并直接用原音频分析；`vocal_source=mix|original` 可强制来源。`VOCAL_URL` 可改地址，`DEMUCS=0` 会关闭。
 
 Whisper 后端首次安装 PyTorch（约 2.7GB）并下载 `large-v3-turbo`（约 1.6GB），同时预下载 Demucs 权重（`htdemucs` 约 80MB、`htdemucs_6s` 约 52MB，缓存在 `~/.cache/torch/hub/checkpoints`）；CUDA 不可用时自动回退 CPU。默认自动检测语言（`WHISPER_LANGUAGE=auto`），也可指定 `zh` / `en` / `ja` 等；另有 `ASR_BACKEND`、`WHISPER_MODEL`、`WHISPER_DEVICE`、`WHISPER_PROMPT`、`WHISPER_CONDITION=0`、`DEMUCS=0`、`ASR_LOW_CONFIDENCE`。没有 LRC 时会先按文件名（歌手 - 歌名）查在线歌词库（LRCLIB，中文曲再查网易云），命中就用准确歌词，找不到再走 ASR；可用 `LYRICS_LOOKUP=0` 关闭，只发送歌名/歌手，不上传音频。ASR 结果低于阈值的句子末尾会标 `（?）`，摘要里显示“疑似听错”。唱歌识别仍建议人工校对；已有 LRC 时直接传 LRC 更准。
 
@@ -189,19 +189,20 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.6.4","ffmpeg":true}
+{"ok":true,"version":"0.6.5","ffmpeg":true}
 ```
 
 ### HTTP 接口（不走 MCP 时）
 
 - `POST /analyze`：分析单个文件，`detail` 为 `full` / `compact` / `minimal`；`full` 与 `compact` 都带 `windows` 逐窗时间线。也可以不传 `audioBase64` 改传 `url`（直链或平台页面，页面需 yt-dlp），由服务端抓取后分析，响应多一个 `source` 说明走的是 `direct` 还是 `yt-dlp`，以及有没有拿到视频简介。歌词取用顺序：`lrc` 参数 → **视频人工字幕轨**（`yt-dlp --write-subs`，只取人工字幕，不算平台自动字幕；`lyrics.source = "subtitles"`）→ 在线歌词库（LRCLIB → 网易云，`source = "lrclib"` / `"netease"`）→ **视频简介里贴的歌词**（文字取自简介，时间轴由 ASR 配，`source = "description"`）→ ASR 全文识别。在线库匹配是硬性的：歌名归一化相等或互为包含、时长差 ≤ 5 秒，歌手只在调用方明确给出时才算硬条件（对不上就换源，猜测出来的歌手只用于优选），否则静默回落（宁可 ASR 也不错配）。平台标题会先清洗（取《》内文本、去【】与"官方 MV/高音质/4K Hi-Res"尾巴、按 `歌名_歌手` 拆分、丢弃超长候选），视频投稿人不当歌手。`LYRICS_PROVIDERS` 控制源顺序（默认 `lrclib,netease`），`NETEASE_HOST` 可指向自建反代。硬字幕（烧在画面里的字）不做 OCR。
+- 传 `url` 时先看返回的 `content-type`：`text/html` 一律当页面交给 yt-dlp（哪怕 URL 以 `.mp3` 结尾，登录页/失效页就长这样）。SSRF 校验覆盖字面主机名、DNS 解析结果和每一次跳转（跳转自己跟，不用 fetch 自动跟随），要抓本机/内网必须显式设 `AI_HEAR_ALLOW_PRIVATE_URL=1`。
 - `POST /compare`：只比测量量，不跑 ASR / 分轨，不产出情感或标签。
 
 ```json
 {"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}
 ```
 
-返回 `{ "ok": true, "version": "0.6.4", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+返回 `{ "ok": true, "version": "0.6.5", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
 
@@ -298,7 +299,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.6.4",
+  "version": "0.6.5",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -314,6 +315,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ## 8. 排查
 
 - **多语言歌词只支持单语言解码**：`WHISPER_LANGUAGE=auto` 时用开头几十秒定一个语言，整首按它解；混用两种语言时另一种能出来一部分但质量参差，开头是外语会把整首带偏（中文说唱被当英文解）。有 LRC / 人工字幕轨 / 简介歌词时不受影响。需要强制语言用 `WHISPER_LANGUAGE=zh`。
+- **极短素材**：时长不足 8 秒（4 小节 4/4 拍 @ 120 BPM，约一个乐句）时结果里多 `shortClip` 字段与一句提示。调性靠和弦统计、情绪靠音色与节奏统计，短于一个乐句这些量还在但没有统计意义——只标注、不屏蔽，展示时要说明。
 - **说唱 / 念白不做声部判定**：音高稳定段占比低于一半时会输出 `style: "说唱/念白"`、性别“中性/未定”、`timeline: null`。这类素材的音高轨迹由辅音和鼓点串音主导，按音区判性别会错；ASR 对快速说唱识别率也低。
 - `ffmpeg:false`：安装 ffmpeg，或设置 `FFMPEG_PATH` 后重启服务。
 - SILK 音调不对：尝试 `SILK_SAMPLE_RATE=16000` 或 `24000`。
@@ -324,6 +326,6 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.6.4`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.6.5`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
 
 推进规则：新增构念 / 新层走 minor，修 bug 与补端点走 patch；**发布前不允许留已知降级构念**（某条构念在真实入口上永远不可比，等同没实现）。服务重启后 `/health` 的版本要与记录里的 `analyzedBy` 一致；`impl` 只代表关系层，不代表测量侧。

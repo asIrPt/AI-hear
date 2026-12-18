@@ -11,12 +11,15 @@
  *   YT_DLP                 yt-dlp 可执行文件路径（默认找 PATH，再找 ASR 的 venv）
  *   AI_HEAR_PROXY          代理地址，如 http://127.0.0.1:7890；不设时读 HTTPS_PROXY / HTTP_PROXY，
  *                          Windows 上再退回系统代理设置（Node 的 fetch 不走系统代理，YouTube 这类站点必须靠它）
- *   AI_HEAR_ALLOW_PRIVATE_URL=1  允许抓本机/内网地址（默认拒绝，防 SSRF）
+ *   AI_HEAR_ALLOW_PRIVATE_URL=1  允许抓本机/内网地址（默认拒绝，防 SSRF；
+ *                          校验同时覆盖字面主机名、DNS 解析结果，以及每一次跳转）
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { lookup } from 'node:dns/promises';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -46,7 +49,10 @@ export function looksLikeUrl(value) {
 }
 
 function isPrivateHost(hostname) {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  let host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  // ::ffff:127.0.0.1 这类 IPv4 映射地址，拆出来按 IPv4 再判一次
+  const mapped = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+  if (mapped) host = mapped[1];
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
     return true;
   }
@@ -78,6 +84,31 @@ export function assertFetchableUrl(raw) {
     );
   }
   return parsed;
+}
+
+/**
+ * 光看主机名挡不住 SSRF：一个公网域名完全可以解析到 127.0.0.1 / 10.x。
+ * 所以每次真的去连之前，把域名解析结果也过一遍，任一条落在内网就拒绝。
+ * 注意这里和真正建连之间仍有窗口（DNS rebinding），要彻底封死得把连接钉在解析出的 IP 上，
+ * 本模块只是把「字面写内网」「解析到内网」「跳转到内网」三种常见绕过挡在门外。
+ */
+export async function assertPublicResolved(parsed) {
+  if (process.env.AI_HEAR_ALLOW_PRIVATE_URL === '1') return;
+  const host = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(host)) return; // 字面量 IP 已在 assertFetchableUrl 里判过
+  let addresses;
+  try {
+    addresses = await lookup(host, { all: true });
+  } catch (err) {
+    throw new Error(`域名解析失败：${host}（${(err && err.code) || (err && err.message) || err}）`);
+  }
+  if (!Array.isArray(addresses) || !addresses.length) throw new Error(`域名解析失败：${host}`);
+  const blocked = addresses.find((item) => isPrivateHost(item.address));
+  if (blocked) {
+    throw new Error(
+      `拒绝抓取本机/内网地址：${host} 解析到 ${blocked.address}（如确实需要，设 AI_HEAR_ALLOW_PRIVATE_URL=1）`,
+    );
+  }
 }
 
 function nameFromUrl(parsed) {
@@ -133,22 +164,46 @@ function limitMessage(bytes, limit) {
   return `下载内容过大：${(bytes / 1024 / 1024).toFixed(1)}MB（上限 ${Math.round(limit / 1024 / 1024)}MB，可用 AI_HEAR_URL_LIMIT_MB 调整）`;
 }
 
-/** 直链抓字节；不是媒体（例如 HTML 页面）时返回 null，让调用方转去 yt-dlp */
+/** 跳转上限，超过就放弃（正常 CDN 不会跳这么多次） */
+const MAX_REDIRECTS = 5;
+
+/**
+ * 直链抓字节；不是媒体（例如 HTML 页面）时返回 null，让调用方转去 yt-dlp。
+ * 跳转必须自己跟：fetch 的 redirect:'follow' 不会复查每一跳，
+ * 一个公网链接 302 到 127.0.0.1 就等于把 SSRF 防护整个绕开。
+ */
 async function fetchDirect(parsed, limitBytes, timeoutSec) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutSec * 1000);
+  let current = parsed;
   try {
-    const response = await fetch(parsed.toString(), {
-      redirect: 'follow',
-      signal: controller.signal,
-      headers: { 'user-agent': UA, accept: 'audio/*,video/*,application/octet-stream,*/*;q=0.8' },
-    });
-    if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}（${parsed.hostname}）`);
+    let response = null;
+    for (let hop = 0; ; hop++) {
+      // 每一跳都重新校验：字面主机名 + DNS 解析结果
+      await assertPublicResolved(current);
+      response = await fetch(current.toString(), {
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: { 'user-agent': UA, accept: 'audio/*,video/*,application/octet-stream,*/*;q=0.8' },
+      });
+      const location = response.headers.get('location');
+      if (response.status < 300 || response.status >= 400 || !location) break;
+      if (hop >= MAX_REDIRECTS) {
+        throw new Error(`跳转次数过多（超过 ${MAX_REDIRECTS} 次）：${parsed.hostname}`);
+      }
+      await response.body?.cancel?.().catch(() => {});
+      current = assertFetchableUrl(new URL(location, current).toString());
+    }
+    if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}（${current.hostname}）`);
 
     const type = (response.headers.get('content-type') || '').toLowerCase();
+    // 先看类型：登录页、失效页也常带着 .mp3 后缀，返回的却是 HTML，
+    // 这类页面一律交给 yt-dlp，别把网页字节当音频送去分析
+    const isPage = /^(text\/html|application\/xhtml)/.test(type);
     const looksMedia =
-      /^(audio\/|video\/|application\/(ogg|octet-stream|x-mpegurl|vnd\.apple\.mpegurl))/.test(type) ||
-      MEDIA_EXT.test(parsed.pathname);
+      !isPage &&
+      (/^(audio\/|video\/|application\/(ogg|octet-stream|x-mpegurl|vnd\.apple\.mpegurl))/.test(type) ||
+        MEDIA_EXT.test(current.pathname));
     if (!looksMedia) {
       // 是网页，不是媒体文件，交给 yt-dlp
       await response.body?.cancel?.().catch(() => {});
@@ -167,7 +222,7 @@ async function fetchDirect(parsed, limitBytes, timeoutSec) {
     }
     const buffer = Buffer.concat(chunks);
     if (!buffer.length) throw new Error('直链返回了空内容');
-    return { buffer, filename: nameFromUrl(parsed), via: 'direct', contentType: type || null };
+    return { buffer, filename: nameFromUrl(current), via: 'direct', contentType: type || null };
   } catch (err) {
     if (err && err.name === 'AbortError') throw new Error(`下载超时（${timeoutSec} 秒）：${parsed.hostname}`);
     // 连不上（DNS / RST / 需要代理）不是"链接内容有问题"，标出来让调用方换 yt-dlp 再试
@@ -397,6 +452,8 @@ export async function fetchMedia(rawUrl, options = {}) {
   const limitBytes = (options.limitMB || DEFAULT_LIMIT_MB) * 1024 * 1024;
   const timeoutSec = options.timeoutSec || DEFAULT_TIMEOUT_SEC;
   const parsed = assertFetchableUrl(rawUrl);
+  // yt-dlp 的解析过程我们插不进手，至少把入口主机的解析结果先过一遍
+  await assertPublicResolved(parsed);
   let proxy = null;
 
   if (!PLAYLIST_EXT.test(parsed.pathname)) {
