@@ -1,0 +1,23 @@
+{
+  "name": "@local/ai-hear-speech",
+  "version": "0.6.7",
+  "private": true,
+  "type": "module",
+  "description": "DeepSeek Harness 语音识别 Provider：把语音输入转发给本机 ai-hear 分析服务（POST /prosody），返回转写文本与语气分析。",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "MIT"
+}

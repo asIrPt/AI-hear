@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AI Hear voice input (prosody)",
+    "description": "Forwards DeepSeek Harness voice input to the local ai-hear analysis service (POST /prosody): returns the transcript together with speaking rate, pauses, pitch range, loudness changes and emphasis words, so the agent knows how it was said. Requires the Voice Input bundle and the local 8787 service."
+  }
+}

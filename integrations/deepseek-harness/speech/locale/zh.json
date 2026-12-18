@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AI Hear 语音输入（语气分析）",
+    "description": "把 DeepSeek Harness 的语音输入转发给本机 ai-hear 分析服务（POST /prosody）：转写文字的同时附上语速、停顿、音高起伏、音量变化与重音词，让智能体知道「怎么说的」。需要启用「语音输入」Bundle，并保持本机 8787 服务运行。"
+  }
+}

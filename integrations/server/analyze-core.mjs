@@ -50,7 +50,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.6.6 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.6.7 (+https://github.com/asIrPt/ai-hear)';
 /**
  * 歌词源顺序。每个源都可以单独关掉——这类接口随时会加登录或改签名，
  * 坏一个不该拖垮整条取词链。默认 LRCLIB（无鉴权、结构稳定）+ 网易云（中文覆盖好）。
@@ -237,19 +237,22 @@ async function decodeWithFfmpeg(inputPath, ffmpegPath = DEFAULT_FFMPEG) {
   }
 }
 
-async function transcribeAudio(buffer, filename, asrUrl = DEFAULT_ASR_URL) {
+async function transcribeAudio(buffer, filename, asrUrl = DEFAULT_ASR_URL, language = '') {
   const controller = new AbortController();
   const timeoutMs = Number(process.env.ASR_TIMEOUT_MS) || 900000;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const body = {
+      audioBase64: buffer.toString('base64'),
+      filename,
+    };
+    const lang = String(language || '').trim().toLowerCase();
+    if (lang && lang !== 'auto' && lang !== 'detect' && lang !== 'none') body.language = lang;
     const response = await fetch(asrUrl, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       signal: controller.signal,
-      body: JSON.stringify({
-        audioBase64: buffer.toString('base64'),
-        filename,
-      }),
+      body: JSON.stringify(body),
     });
     const data = await response.json();
     if (!data.ok) throw new Error(data.error || 'ASR 服务返回异常');
@@ -1250,6 +1253,7 @@ async function lookupLrclibLyrics(trackName, artistName, durationSec, hasDuratio
  * @param {string} [input.lrc] 可选 LRC 文本
  * @param {boolean} [input.asr] 无 LRC 时是否调用 ASR 生成歌词
  * @param {string} [input.asrUrl] ASR 服务地址
+ * @param {string} [input.language] ASR 语言提示（zh / en…；空或 auto 为自动检测）
  * @param {object} [input.options] 分析参数（frameSize/hopSize/minFrequency/maxFrequency）
  */
 export async function analyzeBuffer({
@@ -1258,6 +1262,7 @@ export async function analyzeBuffer({
   lrc = '',
   asr = false,
   asrUrl = DEFAULT_ASR_URL,
+  language = '',
   title = '',
   artist = '',
   instruments = true,
@@ -1355,7 +1360,7 @@ export async function analyzeBuffer({
       // 但它没有时间轴：用 ASR 的句子起点给它配时间，文字一个都不改。
       const knownLines = parseDescriptionLyrics(lyricsText);
       try {
-        asrResult = await transcribeAudio(asrBuffer, asrFilename, asrUrl);
+        asrResult = await transcribeAudio(asrBuffer, asrFilename, asrUrl, language);
         const asrSegments = Array.isArray(asrResult.segments) ? asrResult.segments : [];
         if (knownLines.length >= 4 && asrSegments.length) {
           const knownLrc = lrcFromKnownLyrics(knownLines, asrSegments);

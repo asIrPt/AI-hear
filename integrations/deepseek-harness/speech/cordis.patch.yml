@@ -1,0 +1,18 @@
+# ai-hear 语音识别 Provider：接管 DSH 语音输入的转写。
+# 依赖语音输入 Bundle 提供的 speechToText 服务，本 Bundle 必须排在它后面；
+# 安装器 speech-setup.mjs 会保证这个顺序。
+# language 默认 zh：auto 时开头夹英文会被 Whisper 判成英文，把中文转成英文译文。
+- id: speech-to-text
+  config:
+    defaultProvider: ai-hear
+    language: zh
+# 放宽语音输入上限：默认 120 秒 / 4MB，唱歌往往更长；16k 单声道 PCM16 下 300 秒约 9.6MB
+- id: api-speech-to-text
+  config:
+    maxAudioBytes: 16777216
+    maxDurationSeconds: 300
+- insert:
+    - id: ai-hear-speech
+      name: "@local/ai-hear-speech"
+      config:
+        endpoint: http://127.0.0.1:8787/prosody

@@ -2,7 +2,7 @@
 
 HTTP 接口保持稳定：
   GET  /health
-  POST /transcribe   {"audioBase64": "...", "filename": "song.mp3"}
+  POST /transcribe   {"audioBase64": "...", "filename": "song.mp3", "language": "zh"?}
   POST /instruments  {"audioBase64": "...", "filename": "song.mp3"}
                      → 按 10 秒窗口返回乐器时间线（AudioSet AST）
   POST /vocal        {"audioBase64": "...", "filename": "song.mp3"}
@@ -433,8 +433,20 @@ def extract_vocals(path, work_dir):
     }
 
 
-def transcribe_whisper_file(path, work_dir):
+def normalize_language(value):
+    """请求级语言提示：空 / auto / detect 视为自动检测，其余小写后透传给 Whisper。"""
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if text in ("", "auto", "detect", "none"):
+        return None
+    return text
+
+
+def transcribe_whisper_file(path, work_dir, language=None):
     model = get_whisper_model()
+    request_language = normalize_language(language)
+    language_arg = request_language or WHISPER_LANGUAGE_ARG
     input_wav = os.path.join(work_dir, "input16k.wav")
     run_ffmpeg_to_wav(path, input_wav)
 
@@ -451,7 +463,7 @@ def transcribe_whisper_file(path, work_dir):
     audio_path = vocal_path or input_wav
     segments_iter, info = model.transcribe(
         audio_path,
-        language=WHISPER_LANGUAGE_ARG,
+        language=language_arg,
         word_timestamps=True,
         # 有干净人声时才用 VAD；没有分离成功时，VAD 容易把歌声当噪声整段丢掉
         vad_filter=bool(vocal_path),
@@ -506,8 +518,8 @@ def transcribe_whisper_file(path, work_dir):
         "model": WHISPER_MODEL,
         "device": WHISPER_DEVICE_RESOLVED or resolve_whisper_device(),
         "demucs": bool(vocal_path),
-        "language": detected_language or WHISPER_LANGUAGE,
-        "languageAuto": WHISPER_LANGUAGE_ARG is None,
+        "language": detected_language or language_arg or WHISPER_LANGUAGE,
+        "languageAuto": language_arg is None,
         "duration": round(duration, 3),
         "text": text,
         "segments": segments,
@@ -1004,9 +1016,9 @@ def health_payload():
     }
 
 
-def transcribe_file(path, work_dir):
+def transcribe_file(path, work_dir, language=None):
     if BACKEND == "whisper":
-        return transcribe_whisper_file(path, work_dir)
+        return transcribe_whisper_file(path, work_dir, language)
     return transcribe_vosk_file(path)
 
 
@@ -1068,7 +1080,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 # 单 worker，避免并发占满显存
                 with TRANSCRIBE_LOCK:
-                    result = transcribe_file(input_path, work_dir)
+                    result = transcribe_file(input_path, work_dir, payload.get("language"))
 
             self._send(200, {"ok": True, **result})
         except Exception as exc:

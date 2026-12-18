@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.6.6**
+当前版本：**0.6.7**
 
 ## 0. 先决条件
 
@@ -100,6 +100,18 @@ node integrations/deepseek-harness/plugin-setup.mjs --print    # 只打印
 
 它把 profile 的 `package.json` 里 `@local/ai-hear-mcp` 指向本仓库 `integrations/deepseek-harness/plugin/`（`link:`），加入 `dsh.profile.bundles` 并建 `node_modules/@local` 目录联接；重启 Harness 后「插件」列表出现「AI Hear 音乐分析」，开关即启停 MCP 服务器。装了这个壳就不要再在 Settings → MCP 管理 里重复添加同名 `ai-hear`。
 
+### 语音输入（语气分析）
+
+如果用户要求让 DSH 的语音输入先经过 ai-hear 分析语气，用 `speech-setup.mjs`：
+
+```bash
+node integrations/deepseek-harness/speech-setup.mjs            # 默认 desktop profile
+node integrations/deepseek-harness/speech-setup.mjs --profile web
+node integrations/deepseek-harness/speech-setup.mjs --print    # 只打印
+```
+
+它把 `@local/ai-hear-speech` 指向本仓库 `integrations/deepseek-harness/speech/`（`link:`），启用内置的「语音输入」Bundle（`@deepseek-ai/dsh-experimental-voice-input-bundle`）并把本 Provider 排在它后面，再通过 patch 把 `speech-to-text` 的 `defaultProvider` 设为 `ai-hear`、`language` 设为 `zh`。重启 Harness 后，语音输入录下的 16 kHz 单声道 PCM16 WAV 会转发到 `http://127.0.0.1:8787/prosody`，Provider 会把 DSH 选择的 `language` 一起转发，ASR 服务按请求级语言提示识别（`zh` 时不会把中文转成英文；`auto` 时开头夹英文可能被 Whisper 判成英文并输出英文译文，所以默认用 `zh`）。返回的 `text` 是「ASR 转写 + `[语气分析]`（语速/停顿/音高起伏/音量变化/重音词）」，插入草稿后智能体不只拿到文字。每次录音还会存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（用 ffmpeg 转码，找不到 ffmpeg 时保留 WAV），并在 `text` 末尾附 `[录音已保存：<路径>]`，可以直接把路径交给 `analyze_music` 分析（包括对着语音输入唱歌）。Bundle patch 还把语音输入上限放宽到 300 秒 / 16MB（默认 120 秒 / 4MB）。DSH 语音输入固定只给 16 kHz 单声道 WAV，MP3 只是换容器，不会补回高频与立体声。端点可用插件配置 `endpoint` 或环境变量 `AI_HEAR_PROSODY_URL` 改，`appendProsody: false` 只返回转写；`save: false` 关闭落盘，`saveDir` 或 `AI_HEAR_VOICE_DIR` 改目录；服务没启动时会报「ai-hear 分析服务不可用」，不会回退到其他识别器。
+
 ### Trae IDE 插件
 
 如果用户要求“让 Trae 能听音乐”或安装 Trae 插件，使用仓库根目录的 `trae-plugin/`：
@@ -190,7 +202,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.6.6","ffmpeg":true}
+{"ok":true,"version":"0.6.7","ffmpeg":true}
 ```
 
 ### HTTP 接口（不走 MCP 时）
@@ -202,7 +214,7 @@ node server.mjs
 {"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}
 ```
 
-返回 `{ "ok": true, "version": "0.6.6", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+返回 `{ "ok": true, "version": "0.6.7", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
 
 - `POST /prosody`：**语音输入用**。请求体与 `/analyze` 同构（`audioBase64` 或 `url`），返回 `{ ok, text, prosody, asr }`。口径是语音而不是音乐：语速（整段与发声段内分开给）、停顿次数/时长/最长一次、音高（中位、音域 5–95 分位、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词。**不报调性、和弦、情感标签**——那些构念在朗读上没有意义。帧参数固定为 hop 1024、音高上限 600 Hz、开子八度修正；停顿判据是「比语音电平（RMS 90 分位）低 20 dB、持续 ≥0.25 秒」，首尾空白不算停顿。时长低于约 10 秒时 `loudness.trend` 不可靠。MCP 工具名为 `analyze_prosody`。
 
@@ -301,7 +313,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.6.6",
+  "version": "0.6.7",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -328,6 +340,6 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.6.6`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.6.7`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
 
 推进规则：新增构念 / 新层走 minor，修 bug 与补端点走 patch；**发布前不允许留已知降级构念**（某条构念在真实入口上永远不可比，等同没实现）。服务重启后 `/health` 的版本要与记录里的 `analyzedBy` 一致；`impl` 只代表关系层，不代表测量侧。
