@@ -12,11 +12,12 @@
 """
 import base64
 import os
+import re
 
 import botpy
 import httpx
 
-__version__ = "0.6.10"
+__version__ = "0.6.11"
 
 ENDPOINT = os.getenv("MUSIC_ANALYZER_URL", "http://127.0.0.1:8787/analyze")
 AUDIO_EXT = (".mp3", ".wav", ".ogg", ".flac", ".m4a", ".amr", ".silk", ".opus")
@@ -40,19 +41,29 @@ async def _download(url: str) -> bytes:
         return response.content
 
 
-async def _analyze(content: bytes, filename: str) -> str:
-    payload = {
-        "audioBase64": base64.b64encode(content).decode("ascii"),
-        "filename": filename,
-        "asr": True,
-    }
-    async with httpx.AsyncClient(timeout=180) as client:
+async def _post_analyze(payload: dict) -> str:
+    async with httpx.AsyncClient(timeout=300) as client:
         response = await client.post(ENDPOINT, json=payload)
         response.raise_for_status()
         data = response.json()
     if not data.get("ok"):
         raise RuntimeError(data.get("error", "分析服务返回异常"))
     return data["text"]
+
+
+async def _analyze(content: bytes, filename: str) -> str:
+    return await _post_analyze(
+        {
+            "audioBase64": base64.b64encode(content).decode("ascii"),
+            "filename": filename,
+            "asr": True,
+        }
+    )
+
+
+async def _analyze_url(url: str) -> str:
+    # 用户发的链接交给服务端解析（B站/YouTube 等需要 yt-dlp），不能直接当音频下载
+    return await _post_analyze({"url": url, "asr": True})
 
 
 class AiHearClient(botpy.Client):
@@ -72,18 +83,23 @@ class AiHearClient(botpy.Client):
         attachment = _pick_attachment(message)
         url = getattr(attachment, "url", None) if attachment else None
         filename = getattr(attachment, "filename", None) if attachment else None
+        link = None
 
         if not url:
             content = str(getattr(message, "content", "") or "").strip()
-            if content.startswith(("http://", "https://")):
-                url = content
-                filename = content.split("?", 1)[0].rsplit("/", 1)[-1] or "audio.mp3"
+            match = re.search(r"https?://\S+", content)
+            if match:
+                link = match.group(0)
             else:
-                await message.reply(content="请上传音频/视频附件，或发送音频/视频直链")
+                await message.reply(content="请上传音频/视频附件，或发送音频/视频链接")
                 return
 
         try:
-            text = await _analyze(await _download(url), filename or "audio.mp3")
+            if link:
+                # 用户发的链接交给服务端解析（B站/YouTube 等需要 yt-dlp）
+                text = await _analyze_url(link)
+            else:
+                text = await _analyze(await _download(url), filename or "audio.mp3")
         except Exception as exc:
             text = f"分析失败：{exc}"
 

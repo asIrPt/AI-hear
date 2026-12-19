@@ -25,7 +25,7 @@ function filenameFromUrl(url) {
 
 function findAudio(session, text) {
   const direct = (text || '').match(/https?:\/\/\S+/i);
-  if (direct) return { url: direct[0], filename: filenameFromUrl(direct[0]) };
+  if (direct) return { url: direct[0], filename: filenameFromUrl(direct[0]), link: true };
 
   const elements =
     (session.event && session.event.message && session.event.message.elements) ||
@@ -40,6 +40,7 @@ function findAudio(session, text) {
       return {
         url: src,
         filename: element.attrs.filename || element.attrs.title || filenameFromUrl(src),
+        link: false,
       };
     }
   }
@@ -61,15 +62,9 @@ async function download(url, ctx) {
   throw new Error('当前运行环境不支持下载音频');
 }
 
-async function callAnalyzer(ctx, endpoint, buffer, filename) {
-  const payload = {
-    audioBase64: buffer.toString('base64'),
-    filename,
-    asr: true,
-  };
-
+async function callAnalyzer(ctx, endpoint, payload) {
   if (ctx.http && typeof ctx.http.post === 'function') {
-    return ctx.http.post(endpoint, payload, { timeout: 180000 });
+    return ctx.http.post(endpoint, payload, { timeout: 300000 });
   }
   if (typeof fetch === 'function') {
     const response = await fetch(endpoint, {
@@ -95,12 +90,15 @@ module.exports = {
         const text = target.join(' ').trim();
         const audio = findAudio(session, text);
         if (!audio) {
-          return '请发送语音/音频/视频文件，或使用「听歌 <音频/视频直链>」';
+          return '请发送语音/音频/视频文件，或使用「听歌 <音频/视频链接>」';
         }
 
         try {
-          const buffer = await download(audio.url, ctx);
-          const data = await callAnalyzer(ctx, endpoint, buffer, audio.filename);
+          // 用户发的链接交给服务端解析（B站/YouTube 等需要 yt-dlp），附件才由 bot 自己下载
+          const payload = audio.link
+            ? { url: audio.url, asr: true }
+            : { audioBase64: (await download(audio.url, ctx)).toString('base64'), filename: audio.filename, asr: true };
+          const data = await callAnalyzer(ctx, endpoint, payload);
           if (!data || !data.ok) {
             return `分析失败：${(data && data.error) || '分析服务返回异常'}`;
           }

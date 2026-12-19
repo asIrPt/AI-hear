@@ -34,8 +34,9 @@ var (
 )
 
 type analyzeRequest struct {
-	AudioBase64 string `json:"audioBase64"`
-	Filename    string `json:"filename"`
+	AudioBase64 string `json:"audioBase64,omitempty"`
+	URL         string `json:"url,omitempty"`
+	Filename    string `json:"filename,omitempty"`
 	ASR         bool   `json:"asr"`
 }
 
@@ -63,21 +64,28 @@ func init() {
 				}
 			}
 		}
+		link := ""
 		if audioURL == "" {
-			audioURL = urlPattern.FindString(ctx.Event.RawMessage)
+			link = urlPattern.FindString(ctx.Event.RawMessage)
 		}
-		if audioURL == "" {
-			ctx.Send(message.Text("请发送语音/音频/视频，或使用「听歌 <音频/视频直链>」"))
+		if audioURL == "" && link == "" {
+			ctx.Send(message.Text("请发送语音/音频/视频，或使用「听歌 <音频/视频链接>」"))
 			return
 		}
 
-		audio, err := downloadAudio(audioURL)
-		if err != nil {
-			ctx.Send(message.Text("下载媒体失败：" + err.Error()))
-			return
+		var text string
+		var err error
+		if link != "" {
+			// 用户发的链接交给服务端解析（B站/YouTube 等需要 yt-dlp），不能直接当音频下载
+			text, err = analyzeURL(link)
+		} else {
+			audio, downloadErr := downloadAudio(audioURL)
+			if downloadErr != nil {
+				ctx.Send(message.Text("下载媒体失败：" + downloadErr.Error()))
+				return
+			}
+			text, err = analyzeAudio(audio, filenameFromURL(audioURL))
 		}
-
-		text, err := analyzeAudio(audio, filenameFromURL(audioURL))
 		if err != nil {
 			ctx.Send(message.Text("分析失败：" + err.Error()))
 			return
@@ -119,11 +127,22 @@ func downloadAudio(url string) ([]byte, error) {
 }
 
 func analyzeAudio(audio []byte, filename string) (string, error) {
-	payload, err := json.Marshal(analyzeRequest{
+	return postAnalyze(analyzeRequest{
 		AudioBase64: base64.StdEncoding.EncodeToString(audio),
 		Filename:    filename,
 		ASR:         true,
 	})
+}
+
+func analyzeURL(link string) (string, error) {
+	return postAnalyze(analyzeRequest{
+		URL: link,
+		ASR: true,
+	})
+}
+
+func postAnalyze(req analyzeRequest) (string, error) {
+	payload, err := json.Marshal(req)
 	if err != nil {
 		return "", err
 	}

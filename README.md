@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.6.10**
+> 当前版本：**0.6.11**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -22,7 +22,7 @@
 - **歌词对齐**：解析 LRC，逐句对齐旋律、和弦、响度
 - **语气分析**：`POST /prosody`（MCP 工具 `analyze_prosody`）把测量换成语音口径——语速（整段与发声段内分开给）、停顿次数与时长、音高起伏（中位音高 / 音域 / 波动 / 轮廓 / 句尾）、音量变化与重音词。给语音输入用：ASR 只告诉你「说了什么」，它额外告诉你「怎么说的」。这一路不报调性、和弦与情感标签——那些是音乐构念，套在朗读上没有意义
 - **格式支持**：WAV、SILK（QQ/微信语音）内置解码；MP3/OGG/FLAC/M4A/AMR 等音频和 MP4/MOV/MKV/WEBM 等视频容器通过 ffmpeg 解码（视频自动抽音轨）
-- **链接直听**：给一个 URL 就能听——直链自己下载，B站/YouTube/抖音等页面交给 yt-dlp 解析出音频再分析（`/analyze` 传 `url`，MCP 工具传 `url`）
+- **链接直听**：给一个 URL 就能听——直链自己下载，B站/YouTube/抖音等页面交给 yt-dlp 解析出音频再分析（`/analyze` 传 `url`，MCP 工具传 `url`；各 bot 适配器收到用户链接也会原样转发给服务端，只有平台附件由 bot 自己下载）
 
 ## 仓库结构
 
@@ -38,7 +38,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.6.10）
+├─ VERSION                  # 仓库版本（0.6.11）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -403,7 +403,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.6.10","ffmpeg":true}
+{"ok":true,"version":"0.6.11","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -444,7 +444,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.6.10","ffmpeg":true}
+{"ok":true,"version":"0.6.11","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -549,7 +549,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 ```json
 {
   "ok": true,
-  "version": "0.6.10",
+  "version": "0.6.11",
   "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
   "prosody": {
     "durationSec": 6.4,
@@ -662,7 +662,7 @@ npm install
 
 ```text
 听歌              （附带语音/音频/视频文件）
-听歌 <音频/视频直链>
+听歌 <音频/视频链接>
 ```
 
 支持 `audio` / `video` / `file` 消息元素，也支持回复带音频的消息。
@@ -681,7 +681,7 @@ Yunzai/plugins/ai-hear/ai-hear.js
 
 ```text
 #听歌
-#听歌 <音频/视频直链>
+#听歌 <音频/视频链接>
 ```
 
 该版本按 ESM 编写，路径 `../../lib/plugins/plugin.js` 假设插件位于 `plugins/ai-hear/` 子目录。不同 Yunzai 分支的附件字段可能不同，URL 方式最稳定。
@@ -699,7 +699,7 @@ pip install -r requirements.txt
 
 ```text
 发送/回复一条语音后发送「听歌」
-听歌 <音频/视频直链>
+听歌 <音频/视频链接>
 ```
 
 适配 OneBot v11 的 `record` / `audio` / `video` / `file` 消息段。如果协议端不提供 `url`，需要先由协议端或额外逻辑转成可下载地址。
@@ -716,7 +716,7 @@ $env:QQ_BOT_SECRET = "..."
 python main.py
 ```
 
-上传音频/视频附件，或发送音频/视频直链。botpy 的频道/群聊/单聊事件名随版本略有差异，代码中已用兼容写法；如你的版本回调名不同，按官方文档调整。
+上传音频/视频附件，或发送音频/视频链接。botpy 的频道/群聊/单聊事件名随版本略有差异，代码中已用兼容写法；如你的版本回调名不同，按官方文档调整。
 
 ### Mirai
 
@@ -731,7 +731,7 @@ gradle buildPlugin
 
 ```text
 听歌
-听歌 <音频/视频直链>
+听歌 <音频/视频链接>
 ```
 
 需要 JDK 17 + Gradle 7.6.x。Mirai 2.16 依赖的 Shadow 6.0.0 与 Gradle 8 不兼容（Gradle 8 移除了 `MavenPlugin`），所以不要用 Gradle 8 构建。`Voice.url` 的可用性取决于 Mirai 版本；如果拿不到语音直链，使用 URL 方式最稳。
@@ -763,7 +763,7 @@ npm start
 
 ```text
 !听歌              （附带音频/视频文件，或回复一条音频/视频）
-!听歌 <音频/视频URL>
+!听歌 <音频/视频链接>
 ```
 
 ### Telegram（grammY）
@@ -781,7 +781,7 @@ npm start
 
 ```text
 /hear              （回复一条语音/音频/视频）
-听歌 <音频/视频URL>
+听歌 <音频/视频链接>
 ```
 
 Telegram Bot API 下载文件上限约 20MB；语音通常是 OGG/Opus，需要 ffmpeg。
@@ -804,7 +804,7 @@ python feishu_bot.py
 - 订阅 `im.message.receive_v1`
 - 开通 `im:message`、`im:resource` 权限
 
-群内 @机器人 发送语音/音频/视频，或发送 `听歌 <音频/视频URL>`。
+群内 @机器人 发送语音/音频/视频，或发送 `听歌 <音频/视频链接>`。
 
 ### 微信（Wechaty）
 
@@ -818,7 +818,9 @@ $env:WECHATY_PUPPET = "wechaty-puppet-wechat4u"
 npm start
 ```
 
-扫码登录后，收到的语音会自动分析；也可以发送 `听歌 <音频/视频URL>`。Wechaty 需要可用的 puppet，不同微信协议的稳定性差异较大。
+扫码登录后，收到的语音会自动分析；也可以发送 `听歌 <音频/视频链接>`。Wechaty 需要可用的 puppet，不同微信协议的稳定性差异较大。
+
+> 所有 bot 适配器收到用户发的链接时，都会把 URL 原样交给分析服务端的 `url` 字段解析（B站 / YouTube / 抖音等平台页面由服务端用 yt-dlp 抓取）；只有平台附件（语音、文件、视频消息里的 CDN 地址）才由 bot 自己下载后以 `audioBase64` 提交。因此平台页面能否读取取决于**服务端所在机器**是否装了 yt-dlp。
 
 ## 格式支持说明
 
@@ -837,19 +839,19 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.6.10**，见根目录 `VERSION`。
+当前仓库版本 **0.6.11**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.6.10
-- `integrations/server/package.json`：0.6.10
-- `integrations/asr`：0.6.10
-- Koishi / Discord / Telegram / WeChat 适配器：0.6.10
-- Mirai 插件描述：0.6.10
-- `integrations/deepseek-harness`：0.6.10
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.10
-- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.10
-- `integrations/workbuddy`：0.6.10
-- `trae-plugin`：0.6.10
-- `manifest.json` / `AGENTS.md`：0.6.10
+- `package.json`（分析内核）：0.6.11
+- `integrations/server/package.json`：0.6.11
+- `integrations/asr`：0.6.11
+- Koishi / Discord / Telegram / WeChat 适配器：0.6.11
+- Mirai 插件描述：0.6.11
+- `integrations/deepseek-harness`：0.6.11
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.11
+- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.11
+- `integrations/workbuddy`：0.6.11
+- `trae-plugin`：0.6.11
+- `manifest.json` / `AGENTS.md`：0.6.11
 
 ## 已知限制
 

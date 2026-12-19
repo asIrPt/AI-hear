@@ -22,15 +22,15 @@ function filenameFromUrl(url) {
 
 function findAudioUrl(e, text) {
   const direct = (text || '').match(/https?:\/\/\S+/i);
-  if (direct) return direct[0];
+  if (direct) return { url: direct[0], link: true };
 
   const msg = e.msg || '';
   const cq = /\[CQ:(?:record|audio|video|file)[^\]]*?(?:url|file)=([^,\]]+)/i.exec(msg);
-  if (cq && /^https?:\/\//i.test(cq[1])) return cq[1];
+  if (cq && /^https?:\/\//i.test(cq[1])) return { url: cq[1], link: false };
 
-  if (e.video && e.video.url) return e.video.url;
-  if (e.file && e.file.url) return e.file.url;
-  if (e.audio && e.audio.url) return e.audio.url;
+  if (e.video && e.video.url) return { url: e.video.url, link: false };
+  if (e.file && e.file.url) return { url: e.file.url, link: false };
+  if (e.audio && e.audio.url) return { url: e.audio.url, link: false };
   return null;
 }
 
@@ -41,15 +41,11 @@ async function download(url) {
   return Buffer.from(await response.arrayBuffer());
 }
 
-async function analyze(buffer, filename) {
+async function analyze(payload) {
   const response = await fetch(ENDPOINT, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      audioBase64: buffer.toString('base64'),
-      filename,
-      asr: true,
-    }),
+    body: JSON.stringify(payload),
   });
   const data = await response.json();
   if (!data.ok) throw new Error(data.error || '分析服务返回异常');
@@ -69,15 +65,22 @@ export class AiHear extends plugin {
 
   async handle() {
     const text = (this.e.msg || '').replace(/^#听歌\s*/, '').trim();
-    const url = findAudioUrl(this.e, text);
+    const audio = findAudioUrl(this.e, text);
 
-    if (!url) {
-      return this.reply('请发送语音/音频/视频，或使用「#听歌 <音频/视频直链>」');
+    if (!audio) {
+      return this.reply('请发送语音/音频/视频，或使用「#听歌 <音频/视频链接>」');
     }
 
     try {
-      const buffer = await download(url);
-      const textResult = await analyze(buffer, filenameFromUrl(url));
+      // 用户发的链接交给服务端解析（B站/YouTube 等需要 yt-dlp），附件才由 bot 自己下载
+      const payload = audio.link
+        ? { url: audio.url, asr: true }
+        : {
+            audioBase64: (await download(audio.url)).toString('base64'),
+            filename: filenameFromUrl(audio.url),
+            asr: true,
+          };
+      const textResult = await analyze(payload);
       return this.reply(textResult);
     } catch (err) {
       logger.error(`[ai-hear] ${err && err.message ? err.message : err}`);

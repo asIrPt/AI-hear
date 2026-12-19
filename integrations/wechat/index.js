@@ -51,12 +51,8 @@ bot.on('message', async (msg) => {
 
   try {
     if (urlMatch) {
-      const url = urlMatch[1];
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`下载媒体失败：HTTP ${response.status}`);
-      const buffer = Buffer.from(await response.arrayBuffer());
-      const filename = url.split('?')[0].split('/').pop() || 'audio.mp3';
-      const data = await analyze(buffer, filename);
+      // 用户发的链接交给服务端解析（B站/YouTube 等需要 yt-dlp），不能直接当音频下载
+      const data = await analyze({ url: urlMatch[1], asr: true });
       await msg.say((data.text || '分析完成').slice(0, 1500));
       return;
     }
@@ -66,7 +62,11 @@ bot.on('message', async (msg) => {
     if (msg.type() === MessageType.Audio && !AUTO_VOICE) return;
 
     const buffer = await audio.fileBox.toBuffer();
-    const data = await analyze(buffer, audio.filename);
+    const data = await analyze({
+      audioBase64: buffer.toString('base64'),
+      filename: audio.filename,
+      asr: true,
+    });
     await msg.say((data.text || '分析完成').slice(0, 1500));
   } catch (err) {
     await msg.say(`分析失败：${(err && err.message) || err}`);
@@ -94,15 +94,11 @@ async function pickMedia(msg) {
   return null;
 }
 
-async function analyze(buffer, filename) {
+async function analyze(payload) {
   const response = await fetch(ENDPOINT, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      audioBase64: buffer.toString('base64'),
-      filename,
-      asr: true,
-    }),
+    body: JSON.stringify(payload),
   });
   const data = await response.json();
   if (!data.ok) throw new Error(data.error || '分析服务返回异常');

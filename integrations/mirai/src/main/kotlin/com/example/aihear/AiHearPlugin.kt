@@ -34,7 +34,7 @@ object AiHearPlugin : KotlinPlugin(
     JvmPluginDescription(
         id = "com.example.aihear",
         name = "ai-hear",
-        version = "0.6.10",
+        version = "0.6.11",
     ) {
         author("you")
         info("分析音频的调性、旋律、和声、节奏与情感")
@@ -57,24 +57,28 @@ object AiHearPlugin : KotlinPlugin(
         val plain = event.message.contentToString().trim()
         if (!plain.startsWith("听歌")) return
 
-        val url = Regex("https?://\\S+").find(plain)?.value
-            ?: event.message.filterIsInstance<Voice>().firstOrNull()?.url
+        val link = Regex("https?://\\S+").find(plain)?.value
+        val voiceUrl = event.message.filterIsInstance<Voice>().firstOrNull()?.url
 
-        if (url.isNullOrBlank()) {
-            event.subject.sendMessage("请发送语音/音频，或使用「听歌 <音频/视频直链>」")
+        if (link.isNullOrBlank() && voiceUrl.isNullOrBlank()) {
+            event.subject.sendMessage("请发送语音/音频，或使用「听歌 <音频/视频链接>」")
             return
         }
 
         try {
-            val audio = download(url)
-            val payload = JSONObject()
-                .put("audioBase64", Base64.getEncoder().encodeToString(audio))
-                .put("filename", filenameFromUrl(url))
-                .put("asr", true)
+            val payload = JSONObject().put("asr", true)
+            if (!link.isNullOrBlank()) {
+                // 用户发的链接交给服务端解析（B站/YouTube 等需要 yt-dlp），不能直接当音频下载
+                payload.put("url", link)
+            } else {
+                val audio = download(voiceUrl!!)
+                payload.put("audioBase64", Base64.getEncoder().encodeToString(audio))
+                payload.put("filename", filenameFromUrl(voiceUrl))
+            }
 
             val request = HttpRequest.newBuilder(URI.create(endpoint))
                 .header("Content-Type", "application/json")
-                .timeout(Duration.ofSeconds(180))
+                .timeout(Duration.ofSeconds(300))
                 .POST(HttpRequest.BodyPublishers.ofString(payload.toString()))
                 .build()
 

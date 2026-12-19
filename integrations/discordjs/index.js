@@ -40,15 +40,11 @@ function pickAudio(message) {
   return null;
 }
 
-async function analyze(buffer, filename) {
+async function analyze(payload) {
   const response = await fetch(ENDPOINT, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      audioBase64: buffer.toString('base64'),
-      filename,
-      asr: true,
-    }),
+    body: JSON.stringify(payload),
   });
   const data = await response.json();
   if (!data.ok) throw new Error(data.error || '分析服务返回异常');
@@ -75,7 +71,9 @@ client.on(Events.MessageCreate, async (message) => {
 
   const arg = content.slice(PREFIX.length).trim();
   const urlMatch = /https?:\/\/\S+/.exec(arg);
-  let audio = urlMatch ? { url: urlMatch[0], filename: filenameFromUrl(urlMatch[0]) } : pickAudio(message);
+  let audio = urlMatch
+    ? { url: urlMatch[0], filename: filenameFromUrl(urlMatch[0]), link: true }
+    : pickAudio(message);
 
   // 支持回复一条带音频的消息后发送指令
   if (!audio && message.reference) {
@@ -89,17 +87,24 @@ client.on(Events.MessageCreate, async (message) => {
 
   if (!audio) {
     await message.reply({
-      content: `请附带音频/视频文件，或回复一条音频/视频，或使用 ${PREFIX} <音频/视频URL>`,
+      content: `请附带音频/视频文件，或回复一条音频/视频，或使用 ${PREFIX} <音频/视频链接>`,
       allowedMentions: { repliedUser: false },
     });
     return;
   }
 
   try {
-    const response = await fetch(audio.url);
-    if (!response.ok) throw new Error(`下载音频失败：HTTP ${response.status}`);
-    const buffer = Buffer.from(await response.arrayBuffer());
-    const data = await analyze(buffer, audio.filename);
+    // 用户发的链接交给服务端解析（B站/YouTube 等需要 yt-dlp），附件才由 bot 自己下载
+    let payload;
+    if (audio.link) {
+      payload = { url: audio.url, asr: true };
+    } else {
+      const response = await fetch(audio.url);
+      if (!response.ok) throw new Error(`下载音频失败：HTTP ${response.status}`);
+      const buffer = Buffer.from(await response.arrayBuffer());
+      payload = { audioBase64: buffer.toString('base64'), filename: audio.filename, asr: true };
+    }
+    const data = await analyze(payload);
     await message.reply({
       content: (data.text || '分析完成').slice(0, 1900),
       allowedMentions: { repliedUser: false },

@@ -35,7 +35,7 @@ from lark_oapi.api.im.v1 import (
 
 APP_ID = os.getenv("FEISHU_APP_ID", "")
 APP_SECRET = os.getenv("FEISHU_APP_SECRET", "")
-__version__ = "0.6.10"
+__version__ = "0.6.11"
 ENDPOINT = os.getenv("MUSIC_ANALYZER_URL", "http://127.0.0.1:8787/analyze")
 AUDIO_EXT = (".mp3", ".wav", ".flac", ".m4a", ".ogg", ".oga", ".opus", ".aac", ".amr", ".silk")
 VIDEO_EXT = (".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".flv", ".ts", ".3gp")
@@ -80,19 +80,29 @@ def download_resource(message_id: str, file_key: str) -> bytes:
     return response.file.read()
 
 
-def analyze(content: bytes, filename: str) -> str:
-    payload = {
-        "audioBase64": base64.b64encode(content).decode("ascii"),
-        "filename": filename,
-        "asr": True,
-    }
-    with httpx.Client(timeout=180, follow_redirects=True) as http:
+def post_analyze(payload: dict) -> str:
+    with httpx.Client(timeout=300, follow_redirects=True) as http:
         response = http.post(ENDPOINT, json=payload)
         response.raise_for_status()
         data = response.json()
     if not data.get("ok"):
         raise RuntimeError(data.get("error", "分析服务返回异常"))
     return data["text"]
+
+
+def analyze(content: bytes, filename: str) -> str:
+    return post_analyze(
+        {
+            "audioBase64": base64.b64encode(content).decode("ascii"),
+            "filename": filename,
+            "asr": True,
+        }
+    )
+
+
+def analyze_url(url: str) -> str:
+    # 用户发的链接交给服务端解析（B站/YouTube 等需要 yt-dlp），不能直接当音频下载
+    return post_analyze({"url": url, "asr": True})
 
 
 def on_message(data: P2ImMessageReceiveV1) -> None:
@@ -127,11 +137,7 @@ def on_message(data: P2ImMessageReceiveV1) -> None:
             if not match:
                 return
             url = match.group(0)
-            with httpx.Client(timeout=180, follow_redirects=True) as http:
-                audio = http.get(url)
-                audio.raise_for_status()
-            filename = url.split("?", 1)[0].rsplit("/", 1)[-1] or "audio.mp3"
-            reply = analyze(audio.content, filename)
+            reply = analyze_url(url)
         else:
             return
     except Exception as exc:

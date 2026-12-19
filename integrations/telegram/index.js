@@ -49,15 +49,11 @@ function pickMedia(message) {
   return null;
 }
 
-async function analyze(buffer, filename) {
+async function analyze(payload) {
   const response = await fetch(ENDPOINT, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      audioBase64: buffer.toString('base64'),
-      filename,
-      asr: true,
-    }),
+    body: JSON.stringify(payload),
   });
   const data = await response.json();
   if (!data.ok) throw new Error(data.error || '分析服务返回异常');
@@ -73,28 +69,25 @@ async function handle(ctx, arg) {
   if (!urlMatch) {
     media = pickMedia(ctx.message?.reply_to_message) || pickMedia(ctx.message);
     if (!media) {
-      return ctx.reply('请发送语音/音频/视频，或用 /hear 回复一条语音，也可以 /hear <音频/视频URL>');
+      return ctx.reply('请发送语音/音频/视频，或用 /hear 回复一条语音，也可以 /hear <音频/视频链接>');
     }
   }
 
   try {
-    let buffer;
-    let filename;
+    let payload;
 
     if (urlMatch) {
-      const response = await fetch(urlMatch[0]);
-      if (!response.ok) throw new Error(`下载音频失败：HTTP ${response.status}`);
-      buffer = Buffer.from(await response.arrayBuffer());
-      filename = filenameFromUrl(urlMatch[0]);
+      // 用户发的链接交给服务端解析（B站/YouTube 等需要 yt-dlp），不能直接当音频下载
+      payload = { url: urlMatch[0], asr: true };
     } else {
       const file = await ctx.api.getFile(media.fileId);
       const response = await fetch(`https://api.telegram.org/file/bot${TOKEN}/${file.file_path}`);
       if (!response.ok) throw new Error(`下载音频失败：HTTP ${response.status}`);
-      buffer = Buffer.from(await response.arrayBuffer());
-      filename = media.filename;
+      const buffer = Buffer.from(await response.arrayBuffer());
+      payload = { audioBase64: buffer.toString('base64'), filename: media.filename, asr: true };
     }
 
-    const data = await analyze(buffer, filename);
+    const data = await analyze(payload);
     await ctx.reply((data.text || '分析完成').slice(0, 4000));
   } catch (err) {
     await ctx.reply(`分析失败：${(err && err.message) || err}`);
