@@ -6,6 +6,8 @@
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
+**关键词 / Keywords**：音乐分析 · 音频分析 · 音乐信息检索 · 调性识别 · 和弦识别 · 节奏检测 · 情感分析 · 歌词对齐 · 人声分析 · 乐器识别 · 语气分析 · 链接直听 · NoneBot2 · Koishi · Yunzai / Miao-Yunzai · QQ 机器人 · Discord Bot · Telegram Bot · 飞书机器人 · 微信机器人 · MCP · MCP Server · DeepSeek Harness · Trae · Claude Code · Codex · music analysis · audio analysis · music information retrieval · lyrics alignment · vocal analysis · instrument recognition · prosody analysis · chatbot
+
 ## 能力
 
 - **音高**：逐帧基频、音名、八度、音分偏差、音域、主导音
