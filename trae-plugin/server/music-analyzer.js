@@ -1885,12 +1885,19 @@ function scoreInstruments(features) {
     },
     {
       name: '贝斯',
+      // 低音区不等于贝斯：低音钢琴/大提琴同样满足低质心、高 lowRatio。
+      // 贝斯是窄音域、基频清晰的单声部低音乐器，所以还要求中位音高够低、
+      // 音域跨度不宽，并且有足够多的清晰发声帧与谐波证据（低音钢琴常因
+      // 复音/衰减导致 voicedRatio 与 harmonicRatio 偏低）。
       score:
-        0.32 * ramp(lowRatio, 0.35, 0.7) +
-        0.25 * (1 - ramp(centroid, 350, 900)) +
-        0.18 * (1 - ramp(medianHz, 180, 320)) +
-        0.15 * ramp(harmonicRatio, 0.3, 0.8) +
-        0.1 * (1 - transient * 0.5),
+        (0.32 * ramp(lowRatio, 0.35, 0.7) +
+          0.25 * (1 - ramp(centroid, 350, 900)) +
+          0.15 * ramp(harmonicRatio, 0.3, 0.8) +
+          0.1 * (1 - transient * 0.5)) *
+        (1 - ramp(medianHz, 150, 260)) *
+        (1 - ramp(pitchRange, 24, 48)) *
+        ramp(voicedRatio, 0.15, 0.35) *
+        ramp(harmonicRatio, 0.15, 0.35),
     },
     {
       name: '管乐',
