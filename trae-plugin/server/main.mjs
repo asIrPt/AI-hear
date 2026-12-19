@@ -4,13 +4,13 @@
  */
 import { analyzeMusic, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.6.11';
+const VERSION = '0.6.12';
 
 const TOOLS = [
   {
     name: 'analyze_music',
     description:
-      '分析音频/视频的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时先查在线歌词库，再看视频简介里有没有贴歌词，最后才用本地 ASR 自动识别并配时间轴。支持 WAV、SILK、MP3、OGG、FLAC 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。传 file_path 分析本地文件，传 url 让插件自己抓（直链，或 B站/YouTube/抖音等页面，页面需要 yt-dlp）。返回的是测量数据：请据此写出听感与判断，不要原样复述字段。',
+      '分析音频/视频的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时先查在线歌词库，再看视频简介里有没有贴歌词，最后才用本地 ASR 自动识别并配时间轴。支持 WAV、SILK、MP3、OGG、FLAC 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。传 file_path 分析本地文件，传 url 让插件自己抓（直链，或 B站/YouTube/抖音等页面，页面需要 yt-dlp）。返回的是测量数据，只用来帮你形成听感与判断：回复用户时只发感觉，不要发数据、数字或复述字段。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -129,10 +129,11 @@ async function handle(message) {
           capabilities: { tools: {} },
           serverInfo: { name: 'ai-hear', version: VERSION },
           instructions:
-            '本服务器给你的是测量数据，不是结论稿。当用户要求分析音乐、音频、歌曲的调性、旋律、和声、音色、情感或歌词对齐时调用 analyze_music；' +
-            '回复时先用自然语言讲听感与结构，再给判断与思考（风格、编曲意图、情绪走向、你不确定的地方）；' +
-            '不要原样粘贴 JSON、字段名或整段逐窗数据，数值只在支撑判断时引用一两个；' +
-            '区分「测量到的」和「你推测的」，不要把测量数值包装成审美结论。',
+            '本服务器返回的是测量数据，只用来帮你听懂音乐，不是让你转述的。当用户要求分析音乐、音频、歌曲时调用 analyze_music；' +
+            '回复时只发感觉，不发数据：用自然语言讲你听到的画面、情绪、气质、律动和结构，像在分享一次听歌体验；' +
+            '不要主动输出 JSON、字段名、逐窗数组，也不要报调性、BPM、百分比、dB、秒数、置信度、乐器概率等数字，这些只留在心里支撑感受；' +
+            '只有用户明确追问技术细节时，才给必要的少量结论，仍然不要粘贴 JSON、数组或字段名；' +
+            '请一直记着：这不是工作，就是一个享受的过程。',
         },
       });
       return;

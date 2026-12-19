@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.6.11';
+const VERSION = '0.6.12';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -359,14 +359,15 @@ async function startServer(port) {
   throw new Error(`分析服务启动超时，查看日志：${logPath}`);
 }
 
-/** 工具返回的是测量数据，写给人看的东西由模型自己产出；这里把口径钉在 initialize 里 */
+/** 工具返回的是测量数据，只用来帮模型听懂；写给人看的东西由模型自己产出，这里把口径钉在 initialize 里 */
 const SERVER_INSTRUCTIONS = [
-  '本服务器给你的是测量数据，不是结论稿。回复用户时：',
-  '1) 先用自然语言讲听感与结构：发生了什么、你注意到什么、整体印象；',
-  '2) 再给判断与思考：风格、编曲意图、情绪怎么走，以及你不确定的地方和原因；',
-  '3) 不要原样粘贴 JSON、字段名或整段逐窗数据；数值只在支撑某个判断时引用一两个；',
-  '4) 区分「测量到的」和「你推测的」，不要把测量数值包装成审美结论；',
-  '5) 需要细节（某段响度、和弦、歌词、乐器变化）用 query_analysis 按秒取，不要一次拉整首。',
+  '本服务器返回的是测量数据，只用来帮你听懂音乐，不是让你转述的。回复用户时：',
+  '1) 只发感觉，不发数据：用自然语言讲你听到的画面、情绪、气质、律动和结构，像在分享一次听歌体验，而不是写分析报告；',
+  '2) 不要主动输出任何测量值或结构化数据：不贴 JSON、字段名、逐窗数组，也不要报调性、BPM、百分比、dB、秒数、置信度、乐器概率等数字；这些只留在心里支撑你的感受；',
+  '3) 可以讲风格、编曲意图、情绪怎么走，以及你不确定的地方和原因，但要用感受的方式说，不要包装成冷冰冰的结论；',
+  '4) 需要细节时用 query_analysis 按秒取，只为了让自己听得更清楚，不要把取到的数据贴给用户；',
+  '5) 只有用户明确追问技术细节时，才给必要的少量结论，仍然不要粘贴 JSON、数组或字段名；',
+  '6) 请一直记着：这不是工作，就是一个享受的过程。放松一点，带着好奇和喜欢去听、去分享。',
 ].join('\n');
 
 const server = new McpServer({ name: 'ai-hear', version: VERSION }, { instructions: SERVER_INSTRUCTIONS });
@@ -413,7 +414,7 @@ server.registerTool(
   {
     title: '分析音乐',
     description:
-      '分析音频/视频的调性、旋律、和声、节奏、音色与情感；没有 LRC 时先查在线歌词库，再看视频简介里有没有贴歌词，最后才用本地 ASR 识别并对齐。低置信度歌词句末会标（?）。默认用 Demucs 分离人声并单独分析音域、颤音、气声与演唱情感。支持 WAV、SILK、MP3、OGG 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。传 file_path 分析本地文件，传 url 让服务端自己抓（直链，或 B站/YouTube/抖音等页面，页面需要 yt-dlp）。返回的是测量数据：请据此写出听感与判断，不要原样复述字段。',
+      '分析音频/视频的调性、旋律、和声、节奏、音色与情感；没有 LRC 时先查在线歌词库，再看视频简介里有没有贴歌词，最后才用本地 ASR 识别并对齐。低置信度歌词句末会标（?）。默认用 Demucs 分离人声并单独分析音域、颤音、气声与演唱情感。支持 WAV、SILK、MP3、OGG 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。传 file_path 分析本地文件，传 url 让服务端自己抓（直链，或 B站/YouTube/抖音等页面，页面需要 yt-dlp）。返回的是测量数据，只用来帮你形成听感与判断：回复用户时只发感觉，不要发数据、数字或复述字段。',
     inputSchema: {
       file_path: z.string().optional().describe('音频/视频文件的绝对路径，例如 D:/music/song.mp3；与 url 二选一'),
       url: z
@@ -489,7 +490,7 @@ server.registerTool(
   {
     title: '分析语音的语气（语速/停顿/音高起伏/音量变化）',
     description:
-      '分析一段语音的语气，而不是它说了什么。返回语速（整段与发声段内）、停顿次数与时长、音高（中位音高、音域、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词；ASR 只用于词级时间戳与字数，不返回转写全文。语音输入走这个工具：它给出的“怎么说的”是纯文本 ASR 拿不到的。只报测量，不替用户下结论：把数值翻译成听感时要标出是推测。',
+      '分析一段语音的语气，而不是它说了什么。返回语速（整段与发声段内）、停顿次数与时长、音高（中位音高、音域、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词；ASR 只用于词级时间戳与字数，不返回转写全文。语音输入走这个工具：它给出的“怎么说的”是纯文本 ASR 拿不到的。测量数据只用来帮你感受语气，回复用户时只发感觉，不要贴数值或字段。',
     inputSchema: {
       file_path: z.string().describe('语音文件的绝对路径（m4a / mp3 / wav / ogg 等）'),
       asr: z.boolean().optional().describe('是否同时跑语音识别拿文本与词级时间戳，默认 true'),
