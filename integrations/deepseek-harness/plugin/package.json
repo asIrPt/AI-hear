@@ -1,6 +1,6 @@
 {
   "name": "@local/ai-hear-mcp",
-  "version": "0.6.7",
+  "version": "0.6.8",
   "private": true,
   "type": "module",
   "description": "Registers the local ai-hear music-analysis MCP server (analyze_music / query_analysis / compare_tracks / music_analyzer_health / music_analyzer_start) with DeepSeek Harness.",

@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.6.7**
+> 当前版本：**0.6.8**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -20,7 +20,7 @@
 - **情感推断**：愉悦度、唤醒度、紧张度、温暖度，以及欢快明亮/温柔抒情/忧郁感伤等倾向；头名与次名差距小于 8 分时视为并列，文本里同时给出两个标签（`ambiguous=true`）
 - **极短素材**：时长不足 8 秒（4 小节 4/4 拍 @ 120 BPM，约一个乐句）时，结果里多一个 `shortClip` 字段与一句说明——调性靠和弦统计、情绪靠音色与节奏统计，短于一个乐句这些量都还在但没有统计意义，只标注、不屏蔽
 - **歌词对齐**：解析 LRC，逐句对齐旋律、和弦、响度
-- **语气分析**：`POST /prosody`（MCP 工具 `analyze_prosody`）把测量换成语音口径——语速（整段与发声段内分开给）、停顿次数与时长、音高起伏（中位音高 / 音域 / 波动 / 轮廓 / 句尾）、音量变化与重音词，附 ASR 文本。给语音输入用：ASR 只告诉你「说了什么」，它额外告诉你「怎么说的」。这一路不报调性、和弦与情感标签——那些是音乐构念，套在朗读上没有意义
+- **语气分析**：`POST /prosody`（MCP 工具 `analyze_prosody`）把测量换成语音口径——语速（整段与发声段内分开给）、停顿次数与时长、音高起伏（中位音高 / 音域 / 波动 / 轮廓 / 句尾）、音量变化与重音词。给语音输入用：ASR 只告诉你「说了什么」，它额外告诉你「怎么说的」。这一路不报调性、和弦与情感标签——那些是音乐构念，套在朗读上没有意义
 - **格式支持**：WAV、SILK（QQ/微信语音）内置解码；MP3/OGG/FLAC/M4A/AMR 等音频和 MP4/MOV/MKV/WEBM 等视频容器通过 ffmpeg 解码（视频自动抽音轨）
 - **链接直听**：给一个 URL 就能听——直链自己下载，B站/YouTube/抖音等页面交给 yt-dlp 解析出音频再分析（`/analyze` 传 `url`，MCP 工具传 `url`）
 
@@ -38,7 +38,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.6.7）
+├─ VERSION                  # 仓库版本（0.6.8）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -153,6 +153,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 | `INSTRUMENT_MODEL` | 默认 `MIT/ast-finetuned-audioset-10-10-0.4593` |
 | `INSTRUMENT_WINDOW_SEC` | 乐器分段时长，默认 `10` 秒 |
 | `INSTRUMENT_MIN_STRENGTH` | 低于该乐器概率强度的段标为“不确定”，默认 `0.03` |
+| `INSTRUMENT_BASS_MIN_CONFIDENCE` | 贝斯兜底要求 bass 轨 AST 判成贝斯的最低置信度，默认 `0.5` |
 | `VOCAL_URL` | 人声分离地址，默认 `http://127.0.0.1:8790/vocal` |
 | `VOCAL_WINDOW_SEC` | 人声时间线分段时长，默认 `10` 秒 |
 | `HF_ENDPOINT` | 默认 `https://hf-mirror.com` |
@@ -166,7 +167,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 
 乐器时间线默认读取 `INSTRUMENTS_URL=http://127.0.0.1:8790/instruments`。服务可用时，每个 10 秒窗口单独分类并合并连续相同段，结果写入 `instrumentTimeline`；服务不可用或超时时自动回退到 JS 启发式，不影响音乐分析。
 
-服务默认先用 Demucs 把歌拆成鼓、贝斯、其他、人声四轨，再对“其他”轨判断主奏乐器、按能量占比补鼓和贝斯，避免整曲混音里吉他和琵琶被鼓声掩盖。分轨失败会自动回退到整曲分类；`INSTRUMENT_STEMS=0` 或 `DEMUCS=0` 可关闭。AudioSet 词表没有琵琶、古筝、二胡、笛子等中文标签，这些乐器最多只能落到“弹拨乐/管乐/弦乐”这一级。
+服务默认先用 Demucs 把歌拆成鼓、贝斯、其他、人声四轨，再对“其他”轨判断主奏乐器、按能量占比补鼓；贝斯不能只看能量占比——`htdemucs_6s` 会把低音钢琴/大提琴也塞进 bass 轨，所以还要 bass 轨 AST 分类也判成贝斯且置信度过半才认，否则回退到整曲混音窗分类。分轨失败会自动回退到整曲分类；`INSTRUMENT_STEMS=0` 或 `DEMUCS=0` 可关闭。AudioSet 词表没有琵琶、古筝、二胡、笛子等中文标签，这些乐器最多只能落到“弹拨乐/管乐/弦乐”这一级。
 
 ASR 结果低于阈值的句子会在末尾标 `（?）`，摘要里会显示“疑似听错：N 句”；结构化结果中每行还带有 `confidence` 和 `lowConfidence` 字段，方便人工校对或前端高亮。
 
@@ -246,7 +247,7 @@ node integrations/deepseek-harness/plugin-setup.mjs --print    # 只打印
 
 ### DeepSeek Harness 语音输入（语气分析）
 
-DSH 的语音输入可以换识别器。`integrations/deepseek-harness/speech/` 是一个注册到 `ctx.speechToText` 的 Provider（id `ai-hear`），把录音转发给 `POST http://127.0.0.1:8787/prosody`，返回的 `text` 由「ASR 转写」和「`[语气分析]`」两段组成：语速、停顿、音高起伏、音量变化与重音词都会一起插入草稿，智能体不只拿到「说了什么」，还能看到「怎么说的」。
+DSH 的语音输入可以换识别器。`integrations/deepseek-harness/speech/` 是一个注册到 `ctx.speechToText` 的 Provider（id `ai-hear`），把录音转发给 `POST http://127.0.0.1:8787/prosody`，把语气分析（语速、停顿、音高起伏、音量变化、重音词）与录音保存路径插入草稿；不返回转写全文（ASR 只用于词级时间戳与字数）。需要单独分析语音文件时可用 MCP 工具 `analyze_prosody`。
 
 ```bash
 node integrations/deepseek-harness/speech-setup.mjs            # 默认 desktop profile
@@ -254,9 +255,9 @@ node integrations/deepseek-harness/speech-setup.mjs --profile web
 node integrations/deepseek-harness/speech-setup.mjs --print    # 只打印
 ```
 
-安装器会启用内置的「语音输入」Bundle，把 `@local/ai-hear-speech` 排在它后面（patch 里的 `defaultProvider: ai-hear` 要覆盖语音 Bundle 插入的 `speech-to-text` 条目），并在 `node_modules/@local` 建目录联接。重启 Harness 后，在 插件 列表确认「AI Hear 语音输入（语气分析）」已启用，语音输入设置里的识别器选 `AI Hear (8787)`，语言选「中文」——`auto` 时开头夹英文（如「ok，你听得见吗」）会被 Whisper 判成英文并把中文转成英文译文；选中文后 Provider 会把 `language: zh` 转发给 `/prosody`，ASR 按请求级语言提示识别。端点可在 `speech/cordis.patch.yml` 的 `config.endpoint` 或环境变量 `AI_HEAR_PROSODY_URL` 改；`appendProsody: false` 时只返回转写文本。
+安装器会启用内置的「语音输入」Bundle，把 `@local/ai-hear-speech` 排在它后面（patch 里的 `defaultProvider: ai-hear` 要覆盖语音 Bundle 插入的 `speech-to-text` 条目），并在 `node_modules/@local` 建目录联接。重启 Harness 后，在 插件 列表确认「AI Hear 语音输入（语气分析）」已启用，语音输入设置里的识别器选 `AI Hear (8787)`，语言选「中文」——`auto` 时开头夹英文（如「ok，你听得见吗」）会被 Whisper 判成英文并把中文转成英文译文；选中文后 Provider 会把 `language: zh` 转发给 `/prosody`，ASR 按请求级语言提示识别。端点可在 `speech/cordis.patch.yml` 的 `config.endpoint` 或环境变量 `AI_HEAR_PROSODY_URL` 改。
 
-每次录音还会自动存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（用 ffmpeg 转码，找不到 ffmpeg 时保留 WAV），返回的草稿末尾会附一行 `[录音已保存：<路径>]`，可以直接让智能体用 `analyze_music` 分析这个文件——对着语音输入唱歌也能拿到音频。Bundle patch 把语音输入上限放宽到 300 秒 / 16MB（默认 120 秒 / 4MB）。注意 DSH 语音输入传给 Provider 的音频固定是 16 kHz 单声道 PCM16 WAV，存成 MP3 只是换容器，不会补回高频与立体声；要完整音质请用普通录音或 bot 语音消息。`save: false` 关闭落盘，`saveDir` 或 `AI_HEAR_VOICE_DIR` 改保存目录。
+每次转写成功后还会自动把录音存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（用 ffmpeg 转码，找不到 ffmpeg 时保留 WAV；取消或转写失败不落盘），按数量与天数清理旧文件（默认保留最近 50 个、超过 30 天删除，`maxFiles` / `maxAgeDays` 可调，设 0 关闭该条规则），返回的草稿末尾会附一行 `[录音已保存：<路径>]`，可以直接让智能体用 `analyze_music` 分析这个文件——对着语音输入唱歌也能拿到音频。Bundle patch 把语音输入上限放宽到 300 秒 / 16MB（默认 120 秒 / 4MB）。注意 DSH 语音输入传给 Provider 的音频固定是 16 kHz 单声道 PCM16 WAV，存成 MP3 只是换容器，不会补回高频与立体声；要完整音质请用普通录音或 bot 语音消息。`save: false` 关闭落盘，`saveDir` 或 `AI_HEAR_VOICE_DIR` 改保存目录。
 
 ### Trae IDE 插件
 
@@ -400,7 +401,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.6.7","ffmpeg":true}
+{"ok":true,"version":"0.6.8","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -441,7 +442,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.6.7","ffmpeg":true}
+{"ok":true,"version":"0.6.8","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -546,7 +547,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 ```json
 {
   "ok": true,
-  "version": "0.6.7",
+  "version": "0.6.8",
   "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
   "prosody": {
     "durationSec": 6.4,
@@ -834,19 +835,19 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.6.7**，见根目录 `VERSION`。
+当前仓库版本 **0.6.8**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.6.7
-- `integrations/server/package.json`：0.6.7
-- `integrations/asr`：0.6.7
-- Koishi / Discord / Telegram / WeChat 适配器：0.6.7
-- Mirai 插件描述：0.6.7
-- `integrations/deepseek-harness`：0.6.7
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.7
-- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.7
-- `integrations/workbuddy`：0.6.7
-- `trae-plugin`：0.6.7
-- `manifest.json` / `AGENTS.md`：0.6.7
+- `package.json`（分析内核）：0.6.8
+- `integrations/server/package.json`：0.6.8
+- `integrations/asr`：0.6.8
+- Koishi / Discord / Telegram / WeChat 适配器：0.6.8
+- Mirai 插件描述：0.6.8
+- `integrations/deepseek-harness`：0.6.8
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.8
+- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.8
+- `integrations/workbuddy`：0.6.8
+- `trae-plugin`：0.6.8
+- `manifest.json` / `AGENTS.md`：0.6.8
 
 ## 已知限制
 

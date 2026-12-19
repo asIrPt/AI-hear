@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.6.7**
+当前版本：**0.6.8**
 
 ## 0. 先决条件
 
@@ -51,7 +51,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 
 服务监听 `http://127.0.0.1:8790`，分析服务默认 `ASR_URL` 指向它。`analyze_music` 与各 bot 适配器默认发送 `asr: true`；`query_analysis` 默认 `false`（按段查询不触发整曲 ASR），`/compare` 固定 `false`（关系层只比测量量）。ASR 不可用时会退回纯音乐分析，不会让分析失败。
 
-同一服务还提供 `POST /instruments`：按 10 秒窗口返回乐器时间线（AudioSet AST，首次约 350MB 模型）。默认先用 Demucs 6 轨模型（`htdemucs_6s`）分轨再逐轨分类，额外拆出吉他/钢琴，避免吉他误判成钢琴；分析服务默认 `INSTRUMENTS_URL` 指向它，不可用时回退 JS 启发式。`INSTRUMENTS=0` 可关闭，`INSTRUMENT_STEMS=0` 关闭分轨，`INSTRUMENT_STEM_MODEL` 可换回 `htdemucs`，`INSTRUMENT_WINDOW_SEC` 调整分段秒数。分轨失败退回整曲分类时 `instrumentTimelineSource=ast-whole`，摘要会出现「整曲分类：分轨不可用」。AudioSet 词表没有琵琶、古筝、二胡等中文标签，这类乐器最多只能识别到“弹拨乐/管乐/弦乐”。
+同一服务还提供 `POST /instruments`：按 10 秒窗口返回乐器时间线（AudioSet AST，首次约 350MB 模型）。默认先用 Demucs 6 轨模型（`htdemucs_6s`）分轨再逐轨分类，额外拆出吉他/钢琴，避免吉他误判成钢琴；贝斯不能只按能量占比兜底（`htdemucs_6s` 会把低音钢琴/大提琴也塞进 bass 轨），还要求 bass 轨 AST 判成贝斯且置信度过半（`INSTRUMENT_BASS_MIN_CONFIDENCE` 默认 0.5），否则回退到整曲混音窗分类；分析服务默认 `INSTRUMENTS_URL` 指向它，不可用时回退 JS 启发式。`INSTRUMENTS=0` 可关闭，`INSTRUMENT_STEMS=0` 关闭分轨，`INSTRUMENT_STEM_MODEL` 可换回 `htdemucs`，`INSTRUMENT_WINDOW_SEC` 调整分段秒数。分轨失败退回整曲分类时 `instrumentTimelineSource=ast-whole`，摘要会出现「整曲分类：分轨不可用」。AudioSet 词表没有琵琶、古筝、二胡等中文标签，这类乐器最多只能识别到“弹拨乐/管乐/弦乐”。
 
 `POST /vocal` 用 Demucs 分离人声轨并返回 16k 单声道 WAV 的 Base64；分析服务在 `vocal: true` 时调用它，输出性别、音域、平均音高、颤音、气声与演唱情感，并按 10 秒窗口给出音区时间线（低音区 / 中音区 / 高音区 / 双音区交替），`VOCAL_WINDOW_SEC` 可调窗口。**性别是整条轨的属性，只判一次**：看音区 5% 分位（稳定唱到的最低音）——< 150 Hz 判男声、> 195 Hz 判女声、150–195 Hz 为两性重叠区一律输出“中性/未定”；双音区交替覆盖过半窗口时也判未定。音区边界用音名锚点 A3 = 220 Hz、A4 = 440 Hz，不随曲目移动。“双音区交替”只描述有两个高度在来回切换，不声称两个人——基频分不出对唱与旋律往返。分位点、阈值、边界登记在 `integrations/server/vocal-construct.mjs` 的构念表里，`rev` 随结果输出（`genderEvidence.profileRev`），改数字必须升 rev。音高稳定段（±50 音分内保持 ≥0.3 秒）占比不到一半时判为**说唱/念白**：音区时间线与声部结论都不输出，只给 `style: "说唱/念白"` 与原因——说唱没有持续音，音高轨迹由辅音和鼓点串音主导，按音区判性别必然错。结论带 `genderEvidence` 便于核对。判断“这条轨有没有人声”用 `voicedShare`（`genderEvidence.voicedShare`）：**分母只数发声帧**，静音帧不参与音高检测也不进分母——用全曲帧数当分母等于拿“素材里有多少停顿”否证人声，3 秒语音和前奏很长的歌都会被误判成没有人声（`rev2` 修的就是这个）。纯音乐会被判定为“未检测到明显人声”。分离出的人声轨还会按 10 秒窗自己做一次乐器分类（`stemInstruments`）：若多数窗口被判成弦乐/管乐/钢琴等持续音乐器、且没有歌声类标签，则输出 `未检测到明显人声（人声轨更像弦乐）` 并附 `likelyInstrument`——独奏弦乐会被 Demucs 收进 vocals，只按音高会被读成女声。识别到清唱（人声能量长期占主导）时会跳过乐器结论并直接用原音频分析；`vocal_source=mix|original` 可强制来源。`VOCAL_URL` 可改地址，`DEMUCS=0` 会关闭。
 
@@ -80,7 +80,7 @@ node setup.mjs
 工具名：
 
 - `mcp__ai-hear__analyze_music`（参数：`file_path` 或 `url`，可选 `lrc_path`、`asr`、`asr_url`、`title`、`artist`、`detail` 默认 minimal、`vocal` 默认 false、`vocal_source`、`image` 默认 false）
-- `mcp__ai-hear__analyze_prosody`（参数：`file_path`，可选 `asr` 默认 true、`asr_url`、`endpoint`；语音输入走这个，返回语速/停顿/音高起伏/音量变化/重音 + ASR 文本）
+- `mcp__ai-hear__analyze_prosody`（参数：`file_path`，可选 `asr` 默认 true、`asr_url`、`endpoint`；语音输入走这个，返回语速/停顿/音高起伏/音量变化/重音词；ASR 只用于词级时间戳与字数，不返回转写全文）
 - `mcp__ai-hear__music_analyzer_health`
 - `mcp__ai-hear__music_analyzer_start`（参数：可选 `port`）
 - `mcp__ai-hear__query_analysis`（参数：`file_path`、`start`、`end` 单次最多 120 秒、可选 `asr` / `vocal` / `sections`）
@@ -110,7 +110,7 @@ node integrations/deepseek-harness/speech-setup.mjs --profile web
 node integrations/deepseek-harness/speech-setup.mjs --print    # 只打印
 ```
 
-它把 `@local/ai-hear-speech` 指向本仓库 `integrations/deepseek-harness/speech/`（`link:`），启用内置的「语音输入」Bundle（`@deepseek-ai/dsh-experimental-voice-input-bundle`）并把本 Provider 排在它后面，再通过 patch 把 `speech-to-text` 的 `defaultProvider` 设为 `ai-hear`、`language` 设为 `zh`。重启 Harness 后，语音输入录下的 16 kHz 单声道 PCM16 WAV 会转发到 `http://127.0.0.1:8787/prosody`，Provider 会把 DSH 选择的 `language` 一起转发，ASR 服务按请求级语言提示识别（`zh` 时不会把中文转成英文；`auto` 时开头夹英文可能被 Whisper 判成英文并输出英文译文，所以默认用 `zh`）。返回的 `text` 是「ASR 转写 + `[语气分析]`（语速/停顿/音高起伏/音量变化/重音词）」，插入草稿后智能体不只拿到文字。每次录音还会存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（用 ffmpeg 转码，找不到 ffmpeg 时保留 WAV），并在 `text` 末尾附 `[录音已保存：<路径>]`，可以直接把路径交给 `analyze_music` 分析（包括对着语音输入唱歌）。Bundle patch 还把语音输入上限放宽到 300 秒 / 16MB（默认 120 秒 / 4MB）。DSH 语音输入固定只给 16 kHz 单声道 WAV，MP3 只是换容器，不会补回高频与立体声。端点可用插件配置 `endpoint` 或环境变量 `AI_HEAR_PROSODY_URL` 改，`appendProsody: false` 只返回转写；`save: false` 关闭落盘，`saveDir` 或 `AI_HEAR_VOICE_DIR` 改目录；服务没启动时会报「ai-hear 分析服务不可用」，不会回退到其他识别器。
+它把 `@local/ai-hear-speech` 指向本仓库 `integrations/deepseek-harness/speech/`（`link:`），启用内置的「语音输入」Bundle（`@deepseek-ai/dsh-experimental-voice-input-bundle`）并把本 Provider 排在它后面，再通过 patch 把 `speech-to-text` 的 `defaultProvider` 设为 `ai-hear`、`language` 设为 `zh`。重启 Harness 后，语音输入录下的 16 kHz 单声道 PCM16 WAV 会转发到 `http://127.0.0.1:8787/prosody`，Provider 会把 DSH 选择的 `language` 一起转发，ASR 服务按请求级语言提示识别（`zh` 时不会把中文转成英文；`auto` 时开头夹英文可能被 Whisper 判成英文并输出英文译文，所以默认用 `zh`）。返回的 `text` 是「`[语气分析]`（语速/停顿/音高起伏/音量变化/重音词）+ `[录音已保存：<路径>]`」，**不返回转写全文**（ASR 只用于词级时间戳与字数）；需要单独分析语音文件时可用 MCP 工具 `analyze_prosody`。每次转写成功后还会把录音存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（用 ffmpeg 转码，找不到 ffmpeg 时保留 WAV；取消或转写失败不落盘），按数量与天数自动清理旧文件（默认保留最近 50 个、超过 30 天删除，`maxFiles` / `maxAgeDays` 可调，设 0 关闭该条规则），并在 `text` 末尾附 `[录音已保存：<路径>]`，可以直接把路径交给 `analyze_music` 分析（包括对着语音输入唱歌）。Bundle patch 还把语音输入上限放宽到 300 秒 / 16MB（默认 120 秒 / 4MB）。DSH 语音输入固定只给 16 kHz 单声道 WAV，MP3 只是换容器，不会补回高频与立体声。端点可用插件配置 `endpoint` 或环境变量 `AI_HEAR_PROSODY_URL` 改；`save: false` 关闭落盘，`saveDir` 或 `AI_HEAR_VOICE_DIR` 改目录；服务没启动时会报「ai-hear 分析服务不可用」，不会回退到其他识别器。
 
 ### Trae IDE 插件
 
@@ -202,7 +202,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.6.7","ffmpeg":true}
+{"ok":true,"version":"0.6.8","ffmpeg":true}
 ```
 
 ### HTTP 接口（不走 MCP 时）
@@ -214,7 +214,7 @@ node server.mjs
 {"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}
 ```
 
-返回 `{ "ok": true, "version": "0.6.7", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+返回 `{ "ok": true, "version": "0.6.8", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
 
 - `POST /prosody`：**语音输入用**。请求体与 `/analyze` 同构（`audioBase64` 或 `url`），返回 `{ ok, text, prosody, asr }`。口径是语音而不是音乐：语速（整段与发声段内分开给）、停顿次数/时长/最长一次、音高（中位、音域 5–95 分位、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词。**不报调性、和弦、情感标签**——那些构念在朗读上没有意义。帧参数固定为 hop 1024、音高上限 600 Hz、开子八度修正；停顿判据是「比语音电平（RMS 90 分位）低 20 dB、持续 ≥0.25 秒」，首尾空白不算停顿。时长低于约 10 秒时 `loudness.trend` 不可靠。MCP 工具名为 `analyze_prosody`。
 
@@ -313,7 +313,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.6.7",
+  "version": "0.6.8",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -340,6 +340,6 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.6.7`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.6.8`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
 
 推进规则：新增构念 / 新层走 minor，修 bug 与补端点走 patch；**发布前不允许留已知降级构念**（某条构念在真实入口上永远不可比，等同没实现）。服务重启后 `/health` 的版本要与记录里的 `analyzedBy` 一致；`impl` 只代表关系层，不代表测量侧。

@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.6.7';
+const VERSION = '0.6.8';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -489,7 +489,7 @@ server.registerTool(
   {
     title: '分析语音的语气（语速/停顿/音高起伏/音量变化）',
     description:
-      '分析一段语音的语气，而不是它说了什么。返回语速（整段与发声段内）、停顿次数与时长、音高（中位音高、音域、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词，并附 ASR 文本。语音输入走这个工具：它给出的“怎么说的”是纯文本 ASR 拿不到的。只报测量，不替用户下结论：把数值翻译成听感时要标出是推测。',
+      '分析一段语音的语气，而不是它说了什么。返回语速（整段与发声段内）、停顿次数与时长、音高（中位音高、音域、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词；ASR 只用于词级时间戳与字数，不返回转写全文。语音输入走这个工具：它给出的“怎么说的”是纯文本 ASR 拿不到的。只报测量，不替用户下结论：把数值翻译成听感时要标出是推测。',
     inputSchema: {
       file_path: z.string().describe('语音文件的绝对路径（m4a / mp3 / wav / ogg 等）'),
       asr: z.boolean().optional().describe('是否同时跑语音识别拿文本与词级时间戳，默认 true'),
@@ -501,8 +501,7 @@ server.registerTool(
     if (!file_path) return errorResult('需要 file_path');
     try {
       const data = await analyzeProsody(file_path, endpoint, asr, asr_url);
-      const spoken = data.asr && data.asr.text ? `转写：${data.asr.text}\n\n` : '';
-      return { content: [{ type: 'text', text: `${spoken}${data.text}\n\n${JSON.stringify(data.prosody)}` }] };
+      return { content: [{ type: 'text', text: `${data.text}\n\n${JSON.stringify(data.prosody)}` }] };
     } catch (err) {
       return errorResult(err && err.message ? err.message : String(err));
     }

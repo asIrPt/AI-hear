@@ -76,6 +76,11 @@ INSTRUMENT_MODEL = (
 )
 INSTRUMENT_WINDOW_SEC = float(os.environ.get("INSTRUMENT_WINDOW_SEC") or 10)
 INSTRUMENT_MIN_STRENGTH = float(os.environ.get("INSTRUMENT_MIN_STRENGTH") or 0.03)
+# 贝斯兜底的门槛：htdemucs_6s 会把低音钢琴/大提琴也塞进 bass 轨，能量占比高不等于贝斯，
+# 必须 bass 轨 AST 分类也判成贝斯、且贝斯组占乐器概率过半才认。
+INSTRUMENT_BASS_MIN_CONFIDENCE = float(
+    os.environ.get("INSTRUMENT_BASS_MIN_CONFIDENCE") or 0.5
+)
 # 先用 Demucs 分轨再分类，能避免混音里被鼓和贝斯掩盖的乐器
 INSTRUMENT_STEMS_ENABLED = os.environ.get("INSTRUMENT_STEMS", "1").strip().lower() not in (
     "0",
@@ -827,13 +832,17 @@ def classify_stems_window(stems, sample_rate, start, end):
             "labels": drums_result["labels"],
         }
     elif bass_share >= 0.25 and "bass" in parts:
-        result = {
-            "primary": "贝斯",
-            "confidence": round(min(0.95, bass_share), 3),
-            "candidates": [{"name": "贝斯", "score": round(bass_share, 3)}],
-            "strength": round(bass_share, 3),
-            "labels": [],
-        }
+        bass_result = classify_instrument_chunk(parts["bass"])
+        if (
+            bass_result["primary"] == "贝斯"
+            and bass_result["strength"] >= INSTRUMENT_MIN_STRENGTH
+            and bass_result["confidence"] >= INSTRUMENT_BASS_MIN_CONFIDENCE
+        ):
+            result = bass_result
+        else:
+            # 低音能量高不等于贝斯：低音钢琴/大提琴也会被分到 bass 轨。
+            # 返回 None，让调用方用原混音窗再做一次整曲分类。
+            return None
     else:
         result = {
             "primary": "不确定",

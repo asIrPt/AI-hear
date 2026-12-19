@@ -16,3 +16,5 @@
       name: "@local/ai-hear-speech"
       config:
         endpoint: http://127.0.0.1:8787/prosody
+        maxFiles: 50
+        maxAgeDays: 30
