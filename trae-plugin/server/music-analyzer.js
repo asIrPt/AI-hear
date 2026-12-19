@@ -1852,26 +1852,36 @@ function scoreInstruments(features) {
 
   if (!(centroid > 0) && !(harmonicRatio > 0) && !(density > 0)) return null;
 
+  // 贝斯特征：能量几乎全在 250 Hz 以下、基频清晰、谐波稳定。
+  // 贝斯独奏（尤其高把位泛音/和弦）会同时有很宽的旋律音域，所以不能只靠窄音域判断，
+  // 这里用它来压低同样低质心但音域宽的钢琴/吉他分。
+  const bassLike =
+    ramp(lowRatio, 0.8, 0.95) *
+    ramp(voicedRatio, 0.3, 0.55) *
+    ramp(harmonicRatio, 0.15, 0.4);
+
   const scores = [
     {
       name: '钢琴',
       score:
-        0.22 * gauss(centroid, 1300, 900) +
-        0.18 * (1 - ramp(flatness, 0.03, 0.14)) +
-        0.2 * ramp(harmonicRatio, 0.35, 0.85) +
-        0.12 * gauss(density, 2.5, 2.5) +
-        0.13 * ramp(pitchRange, 12, 36) +
-        0.15 * (1 - transient),
+        (0.22 * gauss(centroid, 1300, 900) +
+          0.18 * (1 - ramp(flatness, 0.03, 0.14)) +
+          0.2 * ramp(harmonicRatio, 0.35, 0.85) +
+          0.12 * gauss(density, 2.5, 2.5) +
+          0.13 * ramp(pitchRange, 12, 36) +
+          0.15 * (1 - transient)) *
+        (1 - 0.3 * bassLike),
     },
     {
       name: '吉他',
       score:
-        0.2 * gauss(centroid, 1600, 900) +
-        0.15 * (1 - ramp(flatness, 0.04, 0.16)) +
-        0.18 * ramp(harmonicRatio, 0.3, 0.8) +
-        0.15 * gauss(density, 3.5, 3) +
-        0.17 * ramp(zcr, 0.03, 0.14) +
-        0.15 * ramp(sustain, 0.15, 0.6),
+        (0.2 * gauss(centroid, 1600, 900) +
+          0.15 * (1 - ramp(flatness, 0.04, 0.16)) +
+          0.18 * ramp(harmonicRatio, 0.3, 0.8) +
+          0.15 * gauss(density, 3.5, 3) +
+          0.17 * ramp(zcr, 0.03, 0.14) +
+          0.15 * ramp(sustain, 0.15, 0.6)) *
+        (1 - 0.2 * bassLike),
     },
     {
       name: '弦乐',
@@ -1886,18 +1896,21 @@ function scoreInstruments(features) {
     {
       name: '贝斯',
       // 低音区不等于贝斯：低音钢琴/大提琴同样满足低质心、高 lowRatio。
-      // 贝斯是窄音域、基频清晰的单声部低音乐器，所以还要求中位音高够低、
-      // 音域跨度不宽，并且有足够多的清晰发声帧与谐波证据（低音钢琴常因
-      // 复音/衰减导致 voicedRatio 与 harmonicRatio 偏低）。
+      // 贝斯独奏的能量几乎全在 250 Hz 以下，且基频清晰、谐波稳定；
+      // 低音钢琴常因复音/衰减导致 voicedRatio 与 harmonicRatio 偏低。
+      // 另外质心必须真的低（<240–400 Hz）：人声清唱也常是低质心高谐波，
+      // 但质心多在 300–600 Hz，会被这一项挡住。
       score:
-        (0.32 * ramp(lowRatio, 0.35, 0.7) +
+        (0.4 * ramp(lowRatio, 0.7, 0.95) +
           0.25 * (1 - ramp(centroid, 350, 900)) +
-          0.15 * ramp(harmonicRatio, 0.3, 0.8) +
+          0.2 * ramp(voicedRatio, 0.25, 0.55) +
+          0.15 * ramp(harmonicRatio, 0.2, 0.55) +
           0.1 * (1 - transient * 0.5)) *
-        (1 - ramp(medianHz, 150, 260)) *
-        (1 - ramp(pitchRange, 24, 48)) *
-        ramp(voicedRatio, 0.15, 0.35) *
-        ramp(harmonicRatio, 0.15, 0.35),
+        ramp(voicedRatio, 0.15, 0.3) *
+        ramp(harmonicRatio, 0.08, 0.25) *
+        (1 - 0.3 * ramp(pitchRange, 24, 60)) *
+        (1 - ramp(centroid, 240, 400)) *
+        (1 + 0.25 * bassLike),
     },
     {
       name: '管乐',

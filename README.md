@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.6.9**
+> 当前版本：**0.6.10**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -38,7 +38,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.6.9）
+├─ VERSION                  # 仓库版本（0.6.10）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -154,6 +154,8 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 | `INSTRUMENT_WINDOW_SEC` | 乐器分段时长，默认 `10` 秒 |
 | `INSTRUMENT_MIN_STRENGTH` | 低于该乐器概率强度的段标为“不确定”，默认 `0.03` |
 | `INSTRUMENT_BASS_MIN_CONFIDENCE` | 贝斯兜底要求 bass 轨 AST 判成贝斯的最低置信度，默认 `0.5` |
+| `INSTRUMENT_BASS_LOW_RATIO` | 弹拨乐改判贝斯要求的 250 Hz 以下能量占比下限，默认 `0.8` |
+| `INSTRUMENT_BASS_MAX_CENTROID` | 弹拨乐改判贝斯要求的谱质心上限（Hz），默认 `230` |
 | `VOCAL_URL` | 人声分离地址，默认 `http://127.0.0.1:8790/vocal` |
 | `VOCAL_WINDOW_SEC` | 人声时间线分段时长，默认 `10` 秒 |
 | `HF_ENDPOINT` | 默认 `https://hf-mirror.com` |
@@ -167,7 +169,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 
 乐器时间线默认读取 `INSTRUMENTS_URL=http://127.0.0.1:8790/instruments`。服务可用时，每个 10 秒窗口单独分类并合并连续相同段，结果写入 `instrumentTimeline`；服务不可用或超时时自动回退到 JS 启发式，不影响音乐分析。
 
-服务默认先用 Demucs 把歌拆成鼓、贝斯、其他、人声四轨，再对“其他”轨判断主奏乐器、按能量占比补鼓；贝斯不能只看能量占比——`htdemucs_6s` 会把低音钢琴/大提琴也塞进 bass 轨，所以还要 bass 轨 AST 分类也判成贝斯且置信度过半才认，否则回退到整曲混音窗分类。JS 启发式兜底同样给贝斯加了音高/音域/清晰发声帧门槛，避免低音钢琴被判成高置信度贝斯。分轨失败会自动回退到整曲分类；`INSTRUMENT_STEMS=0` 或 `DEMUCS=0` 可关闭。AudioSet 词表没有琵琶、古筝、二胡、笛子等中文标签，这些乐器最多只能落到“弹拨乐/管乐/弦乐”这一级。
+服务默认先用 Demucs 把歌拆成鼓、贝斯、其他、人声四轨，再对“其他”轨判断主奏乐器、按能量占比补鼓；贝斯不能只看能量占比——`htdemucs_6s` 会把低音钢琴/大提琴也塞进 bass 轨，所以还要 bass 轨 AST 分类也判成贝斯且置信度过半才认，否则回退到整曲混音窗分类。反过来，贝斯高把位泛音/和弦常被 AST 听成弹拨乐：若整窗 250 Hz 以下能量占比 ≥ `INSTRUMENT_BASS_LOW_RATIO`（默认 0.8）、谱质心 ≤ `INSTRUMENT_BASS_MAX_CENTROID`（默认 230 Hz）且 AST 候选里有贝斯，就把弹拨乐改判为贝斯（Jaco Pastorius 这类无伴奏贝斯独奏）。JS 启发式兜底也按低质心、极低 250 Hz 占比、清晰发声帧与谐波证据判断贝斯，并在低音区特征明显时压低钢琴/吉他分——低音钢琴不再判成高置信度贝斯，贝斯独奏也不会被钢琴抢走，人声清唱则被质心门槛挡住。分轨失败会自动回退到整曲分类；`INSTRUMENT_STEMS=0` 或 `DEMUCS=0` 可关闭。AudioSet 词表没有琵琶、古筝、二胡、笛子等中文标签，这些乐器最多只能落到“弹拨乐/管乐/弦乐”这一级。
 
 ASR 结果低于阈值的句子会在末尾标 `（?）`，摘要里会显示“疑似听错：N 句”；结构化结果中每行还带有 `confidence` 和 `lowConfidence` 字段，方便人工校对或前端高亮。
 
@@ -401,7 +403,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.6.9","ffmpeg":true}
+{"ok":true,"version":"0.6.10","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -442,7 +444,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.6.9","ffmpeg":true}
+{"ok":true,"version":"0.6.10","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -547,7 +549,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 ```json
 {
   "ok": true,
-  "version": "0.6.9",
+  "version": "0.6.10",
   "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
   "prosody": {
     "durationSec": 6.4,
@@ -835,19 +837,19 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.6.9**，见根目录 `VERSION`。
+当前仓库版本 **0.6.10**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.6.9
-- `integrations/server/package.json`：0.6.9
-- `integrations/asr`：0.6.9
-- Koishi / Discord / Telegram / WeChat 适配器：0.6.9
-- Mirai 插件描述：0.6.9
-- `integrations/deepseek-harness`：0.6.9
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.9
-- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.9
-- `integrations/workbuddy`：0.6.9
-- `trae-plugin`：0.6.9
-- `manifest.json` / `AGENTS.md`：0.6.9
+- `package.json`（分析内核）：0.6.10
+- `integrations/server/package.json`：0.6.10
+- `integrations/asr`：0.6.10
+- Koishi / Discord / Telegram / WeChat 适配器：0.6.10
+- Mirai 插件描述：0.6.10
+- `integrations/deepseek-harness`：0.6.10
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.10
+- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.10
+- `integrations/workbuddy`：0.6.10
+- `trae-plugin`：0.6.10
+- `manifest.json` / `AGENTS.md`：0.6.10
 
 ## 已知限制
 

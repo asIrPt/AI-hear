@@ -81,6 +81,10 @@ INSTRUMENT_MIN_STRENGTH = float(os.environ.get("INSTRUMENT_MIN_STRENGTH") or 0.0
 INSTRUMENT_BASS_MIN_CONFIDENCE = float(
     os.environ.get("INSTRUMENT_BASS_MIN_CONFIDENCE") or 0.5
 )
+# 贝斯高把位泛音/和弦常被 AST 听成吉他/弹拨乐：若整窗能量几乎全在 250 Hz 以下、
+# 质心也很低，且 AST 候选里有贝斯，就把弹拨乐改判成贝斯（见 classify_stems_window）。
+INSTRUMENT_BASS_LOW_RATIO = float(os.environ.get("INSTRUMENT_BASS_LOW_RATIO") or 0.8)
+INSTRUMENT_BASS_MAX_CENTROID = float(os.environ.get("INSTRUMENT_BASS_MAX_CENTROID") or 230)
 # 先用 Demucs 分轨再分类，能避免混音里被鼓和贝斯掩盖的乐器
 INSTRUMENT_STEMS_ENABLED = os.environ.get("INSTRUMENT_STEMS", "1").strip().lower() not in (
     "0",
@@ -772,7 +776,21 @@ def classify_vocal_stem(path, window_sec=VOCAL_STEM_WINDOW_SEC):
     }
 
 
-def classify_stems_window(stems, sample_rate, start, end):
+def spectral_low_features(part, sample_rate):
+    """整窗功率谱的质心（Hz）与 250 Hz 以下能量占比。"""
+    import numpy as np
+
+    if part is None or len(part) < 256:
+        return 0.0, 0.0
+    spectrum = np.abs(np.fft.rfft(np.asarray(part, dtype=np.float32) * np.hanning(len(part)))) ** 2
+    freqs = np.fft.rfftfreq(len(part), 1.0 / sample_rate)
+    total = float(spectrum[1:].sum()) or 1e-9
+    centroid = float((freqs[1:] * spectrum[1:]).sum() / total)
+    low_ratio = float(spectrum[(freqs > 0) & (freqs < 250)].sum() / total)
+    return centroid, low_ratio
+
+
+def classify_stems_window(stems, sample_rate, start, end, mix_part=None):
     """按分轨判断一个时间窗：other 轨给主奏乐器，鼓/贝斯按能量占比兜底。"""
     import numpy as np
 
@@ -853,6 +871,23 @@ def classify_stems_window(stems, sample_rate, start, end):
         }
 
     result = dict(result)
+    if result["primary"] == "弹拨乐" and mix_part is not None:
+        centroid, low_ratio = spectral_low_features(mix_part, sample_rate)
+        bass_candidate = next(
+            (item for item in (result.get("candidates") or []) if item.get("name") == "贝斯"),
+            None,
+        )
+        bass_score = float(bass_candidate.get("score") or 0.0) if bass_candidate else 0.0
+        if (
+            low_ratio >= INSTRUMENT_BASS_LOW_RATIO
+            and centroid <= INSTRUMENT_BASS_MAX_CENTROID
+            and bass_score >= 0.05
+        ):
+            result["primary"] = "贝斯"
+            result["confidence"] = round(bass_score, 3)
+            result["candidates"] = [{"name": "贝斯", "score": round(bass_score, 3)}] + [
+                item for item in (result.get("candidates") or []) if item.get("name") != "贝斯"
+            ]
     result["stems"] = {name: round(value, 3) for name, value in shares.items()}
     return result
 
@@ -905,7 +940,9 @@ def analyze_instruments(path, work_dir):
             part = audio[int(start * sample_rate) : int(end * sample_rate)]
             if len(part) < sample_rate:
                 continue
-            result = classify_stems_window(stems, sample_rate, start, end) if stems else None
+            result = (
+                classify_stems_window(stems, sample_rate, start, end, part) if stems else None
+            )
             if result is None:
                 result = classify_instrument_chunk(part)
             segment = {
