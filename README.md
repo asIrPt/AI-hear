@@ -147,6 +147,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 | `WHISPER_DEVICE` | `auto` / `cuda` / `cpu` |
 | `WHISPER_LANGUAGE` | 默认 `auto`（自动检测），也可指定 `zh` / `en` / `ja` 等 |
 | `WHISPER_PROMPT` | 歌词转写提示词；默认按歌词场景提示 |
+| `WHISPER_SPEECH_PROMPT` | 语音输入（`speech: true`）的提示词；默认中文用「以下是普通话的句子，请用简体中文转写。」，设为空字符串则不用提示。英文歌词提示会把中文语音带成英文译文，所以语音输入不复用 `WHISPER_PROMPT` |
 | `WHISPER_CONDITION` | `0` 关闭上下文条件，默认开启 |
 | `DEMUCS` | `0` 关闭人声分离，默认开启 |
 | `INSTRUMENTS` | `0` 关闭乐器时间线，默认开启 |

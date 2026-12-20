@@ -23,6 +23,7 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 
 public class VoiceNative {
@@ -38,6 +39,44 @@ public class VoiceNative {
   public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")]
   public static extern short GetAsyncKeyState(int vKey);
+  [DllImport("user32.dll")]
+  public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")]
+  public static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")]
+  public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("user32.dll")]
+  public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+  [DllImport("kernel32.dll")]
+  public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+  public static string WindowTitle(IntPtr hWnd) {
+    try {
+      var sb = new StringBuilder(256);
+      GetWindowText(hWnd, sb, 256);
+      return sb.ToString();
+    } catch { return ""; }
+  }
+  public static bool ForceForeground(IntPtr hWnd) {
+    if (hWnd == IntPtr.Zero) return false;
+    if (GetForegroundWindow() == hWnd) return true;
+    IntPtr fg = GetForegroundWindow();
+    uint fgPid;
+    uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out fgPid) : 0;
+    uint curThread = GetCurrentThreadId();
+    bool attached = false;
+    try {
+      if (fgThread != 0 && fgThread != curThread) {
+        attached = AttachThreadInput(curThread, fgThread, true);
+      }
+      ShowWindow(hWnd, 9);
+      BringWindowToTop(hWnd);
+      return SetForegroundWindow(hWnd);
+    } finally {
+      if (attached) AttachThreadInput(curThread, fgThread, false);
+    }
+  }
 }
 
 public class VoiceHotkeyWindow : NativeWindow {
@@ -191,8 +230,13 @@ function Stop-Recording {
   }
   try { $script:Notify.Text = "ai-hear voice: processing..." } catch {}
   Show-Tip "Processing voice..."
-  # 记下按结束热键时用户所在的窗口（通常是 Trae 输入框），粘贴前尽量切回去
-  try { $script:TargetWindow = [VoiceNative]::GetForegroundWindow() } catch { $script:TargetWindow = [IntPtr]::Zero }
+  # Remember the window focused when the stop hotkey was pressed (usually Trae input).
+  try {
+    $script:TargetWindow = [VoiceNative]::GetForegroundWindow()
+    Write-Log ("target window: hwnd=" + $script:TargetWindow + " title=" + [VoiceNative]::WindowTitle($script:TargetWindow))
+  } catch {
+    $script:TargetWindow = [IntPtr]::Zero
+  }
 
   $p = $script:RecordProc
   try {
@@ -273,10 +317,14 @@ function Stop-Recording {
     if (-not $script:NoPaste) {
       try {
         if ($script:TargetWindow -and $script:TargetWindow -ne [IntPtr]::Zero) {
-          [void][VoiceNative]::SetForegroundWindow($script:TargetWindow)
-          Start-Sleep -Milliseconds 150
+          $restored = [VoiceNative]::ForceForeground($script:TargetWindow)
+          Start-Sleep -Milliseconds 280
+          $fgNow = [VoiceNative]::GetForegroundWindow()
+          Write-Log ("foreground restore=" + $restored + " fg=" + $fgNow + " title=" + [VoiceNative]::WindowTitle($fgNow))
         }
-      } catch {}
+      } catch {
+        Write-Log ("foreground restore failed: " + $_.Exception.Message)
+      }
       [VoiceNative]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
       Start-Sleep -Milliseconds 40
       [VoiceNative]::keybd_event(0x56, 0, 0, [UIntPtr]::Zero)
@@ -290,7 +338,7 @@ function Stop-Recording {
     Write-Log ("clipboard/paste failed: " + $_.Exception.Message)
     Show-Tip ("Clipboard/paste failed: " + $_.Exception.Message)
   }
-  # 粘贴后短暂忽略热键：避免个别环境里粘贴/切换焦点引发的重复触发
+  # Ignore hotkey briefly after paste to avoid repeat triggers from focus changes
   $script:IgnoreHotkeyUntil = (Get-Date).AddSeconds(3)
   Set-Idle
   Show-Tip "Prosody analysis inserted"
@@ -323,7 +371,7 @@ function Handle-Hotkey {
     return
   }
   $script:LastHotkeyAt = $now
-  # 必须等按键松开后才接受下一次触发，避免长按/重复事件连发
+  # Require all keys released before accepting the next hotkey (avoid key-repeat toggles)
   $script:WaitingRelease = $true
   if ($script:ReleaseTimer) {
     try { $script:ReleaseTimer.Stop(); $script:ReleaseTimer.Dispose() } catch {}

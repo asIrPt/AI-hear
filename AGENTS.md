@@ -230,7 +230,7 @@ node server.mjs
 
 返回 `{ "ok": true, "version": "0.6.13", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
 
-- `POST /prosody`：**语音输入用**。请求体与 `/analyze` 同构（`audioBase64` 或 `url`），返回 `{ ok, text, prosody, asr }`。口径是语音而不是音乐：语速（整段与发声段内分开给）、停顿次数/时长/最长一次、音高（中位、音域 5–95 分位、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词。**不报调性、和弦、情感标签**——那些构念在朗读上没有意义。帧参数固定为 hop 1024、音高上限 600 Hz、开子八度修正；停顿判据是「比语音电平（RMS 90 分位）低 20 dB、持续 ≥0.25 秒」，首尾空白不算停顿。时长低于约 10 秒时 `loudness.trend` 不可靠。语音输入本身就是人声，这一路向 ASR 发 `speech: true`，ASR 会跳过 Demucs 人声分离与 VAD（`/transcribe` 也接受 `speech: true` 或 `demucs: false`）——短录音经分轨/VAD 削弱后 Whisper 容易把中文听成英文套话。MCP 工具名为 `analyze_prosody`。
+- `POST /prosody`：**语音输入用**。请求体与 `/analyze` 同构（`audioBase64` 或 `url`），返回 `{ ok, text, prosody, asr }`。口径是语音而不是音乐：语速（整段与发声段内分开给）、停顿次数/时长/最长一次、音高（中位、音域 5–95 分位、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词。**不报调性、和弦、情感标签**——那些构念在朗读上没有意义。帧参数固定为 hop 1024、音高上限 600 Hz、开子八度修正；停顿判据是「比语音电平（RMS 90 分位）低 20 dB、持续 ≥0.25 秒」，首尾空白不算停顿。时长低于约 10 秒时 `loudness.trend` 不可靠。语音输入本身就是人声，这一路向 ASR 发 `speech: true`，ASR 会跳过 Demucs 人声分离与 VAD（`/transcribe` 也接受 `speech: true` 或 `demucs: false`）——短录音经分轨/VAD 削弱后 Whisper 容易把中文听成英文套话；语音输入也不复用英文歌词提示词 `WHISPER_PROMPT`，默认中文用简体中文语音提示（`WHISPER_SPEECH_PROMPT` 可覆盖），否则英文提示会把中文语音转成英文译文。MCP 工具名为 `analyze_prosody`。
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
 

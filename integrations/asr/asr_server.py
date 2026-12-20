@@ -46,6 +46,8 @@ WHISPER_COMPUTE = os.environ.get("WHISPER_COMPUTE_TYPE") or ""
 WHISPER_LANGUAGE = (os.environ.get("WHISPER_LANGUAGE") or "auto").strip().lower()
 WHISPER_LANGUAGE_ARG = None if WHISPER_LANGUAGE in ("auto", "detect", "none", "") else WHISPER_LANGUAGE
 WHISPER_PROMPT = os.environ.get("WHISPER_PROMPT") or "Transcribe the lyrics of this song."
+# 语音输入（speech:true）不用英文歌词提示词：英文 prompt 会把中文语音带成英文译文
+WHISPER_SPEECH_PROMPT = os.environ.get("WHISPER_SPEECH_PROMPT")
 # 静音或弱唱段 Whisper 常输出的固定套话，命中就丢弃
 WHISPER_BOILERPLATE = (
     "transcription by castingwords",
@@ -472,6 +474,20 @@ def transcribe_whisper_file(path, work_dir, language=None, skip_demucs=False):
             print(f"[asr] 人声分离失败，改用原音频：{exc}", file=sys.stderr)
 
     audio_path = vocal_path or input_wav
+    if skip_demucs:
+        if WHISPER_SPEECH_PROMPT is not None:
+            speech_prompt = WHISPER_SPEECH_PROMPT.strip()
+        else:
+            lang = (language_arg or "").lower()
+            if lang.startswith("zh"):
+                speech_prompt = "以下是普通话的句子，请用简体中文转写。"
+            elif lang.startswith("en"):
+                speech_prompt = "Transcribe this English speech."
+            else:
+                speech_prompt = ""
+        initial_prompt = speech_prompt or None
+    else:
+        initial_prompt = WHISPER_PROMPT or None
     segments_iter, info = model.transcribe(
         audio_path,
         language=language_arg,
@@ -487,7 +503,7 @@ def transcribe_whisper_file(path, work_dir, language=None, skip_demucs=False):
         },
         beam_size=5,
         condition_on_previous_text=WHISPER_CONDITION,
-        initial_prompt=WHISPER_PROMPT or None,
+        initial_prompt=initial_prompt,
     )
 
     segments = []
