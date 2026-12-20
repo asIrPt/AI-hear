@@ -452,7 +452,7 @@ def normalize_language(value):
     return text
 
 
-def transcribe_whisper_file(path, work_dir, language=None):
+def transcribe_whisper_file(path, work_dir, language=None, skip_demucs=False):
     model = get_whisper_model()
     request_language = normalize_language(language)
     language_arg = request_language or WHISPER_LANGUAGE_ARG
@@ -460,7 +460,9 @@ def transcribe_whisper_file(path, work_dir, language=None):
     run_ffmpeg_to_wav(path, input_wav)
 
     vocal_path = None
-    if DEMUCS_ENABLED:
+    # 语音输入本身就是人声：跳过 Demucs 与 VAD。短录音/带环境噪的语音输入经过
+    # 人声分离再 VAD 会被削弱甚至整段丢掉，Whisper 容易在残留片段上胡编。
+    if DEMUCS_ENABLED and not skip_demucs:
         try:
             # Demucs 按 44.1kHz 立体声训练，转成它期望的格式效果更稳
             demucs_input = os.path.join(work_dir, "input44k.wav")
@@ -1062,9 +1064,9 @@ def health_payload():
     }
 
 
-def transcribe_file(path, work_dir, language=None):
+def transcribe_file(path, work_dir, language=None, skip_demucs=False):
     if BACKEND == "whisper":
-        return transcribe_whisper_file(path, work_dir, language)
+        return transcribe_whisper_file(path, work_dir, language, skip_demucs)
     return transcribe_vosk_file(path)
 
 
@@ -1125,8 +1127,9 @@ class Handler(BaseHTTPRequestHandler):
                 result = extract_vocals(input_path, work_dir)
             else:
                 # 单 worker，避免并发占满显存
+                skip_demucs = bool(payload.get("speech")) or payload.get("demucs") is False
                 with TRANSCRIBE_LOCK:
-                    result = transcribe_file(input_path, work_dir, payload.get("language"))
+                    result = transcribe_file(input_path, work_dir, payload.get("language"), skip_demucs)
 
             self._send(200, {"ok": True, **result})
         except Exception as exc:

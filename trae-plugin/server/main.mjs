@@ -2,9 +2,9 @@
  * 极简 MCP stdio server（无第三方依赖），供 Trae 插件直接调用。
  * 只实现 Tools：initialize / tools/list / tools/call / ping。
  */
-import { analyzeMusic, healthInfo } from './analyzer.mjs';
+import { analyzeMusic, analyzeProsody, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.6.12';
+const VERSION = '0.6.13';
 
 const TOOLS = [
   {
@@ -62,6 +62,34 @@ const TOOLS = [
     },
   },
   {
+    name: 'analyze_prosody',
+    description:
+      '分析一段语音的语气（语速、停顿、音高起伏、音量变化、重音词），不是转写它说了什么。ASR 只用于词级时间戳与字数，不返回转写全文。测量数据只用来帮你感受语气，回复用户时只发感觉，不要贴数值或字段。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file_path: {
+          type: 'string',
+          description: '语音文件的绝对路径（wav/mp3/m4a/ogg 等）',
+        },
+        asr: {
+          type: 'boolean',
+          description: '是否同时跑语音识别拿词级时间戳，默认 true',
+        },
+        asr_url: {
+          type: 'string',
+          description: '可选，ASR 服务地址，默认 http://127.0.0.1:8790/transcribe',
+        },
+        language: {
+          type: 'string',
+          description: '可选，ASR 语言提示（zh / en 等），默认自动检测',
+        },
+      },
+      required: ['file_path'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'music_analyzer_health',
     description: '检查音乐分析能力是否可用，返回版本、ffmpeg 状态与 Node 版本。',
     inputSchema: {
@@ -87,6 +115,15 @@ function errorResult(text) {
 async function callTool(name, args) {
   if (name === 'music_analyzer_health') {
     return textResult(JSON.stringify(await healthInfo(), null, 2));
+  }
+  if (name === 'analyze_prosody') {
+    try {
+      const data = await analyzeProsody(args && args.file_path, args && args.asr, args && args.asr_url, args && args.language);
+      const { text: _transcript, ...prosody } = data.prosody || {};
+      return textResult(`${data.text}\n\n${JSON.stringify(prosody)}`);
+    } catch (err) {
+      return errorResult(`分析失败：${err && err.message ? err.message : err}`);
+    }
   }
   if (name === 'analyze_music') {
     try {
@@ -129,7 +166,7 @@ async function handle(message) {
           capabilities: { tools: {} },
           serverInfo: { name: 'ai-hear', version: VERSION },
           instructions:
-            '本服务器返回的是测量数据，只用来帮你听懂音乐，不是让你转述的。当用户要求分析音乐、音频、歌曲时调用 analyze_music；' +
+            '本服务器返回的是测量数据，只用来帮你听懂音乐，不是让你转述的。当用户要求分析音乐、音频、歌曲时调用 analyze_music；分析语音/语气时调用 analyze_prosody；' +
             '回复时只发感觉，不发数据：用自然语言讲你听到的画面、情绪、气质、律动和结构，像在分享一次听歌体验；' +
             '不要主动输出 JSON、字段名、逐窗数组，也不要报调性、BPM、百分比、dB、秒数、置信度、乐器概率等数字，这些只留在心里支撑感受；' +
             '只有用户明确追问技术细节时，才给必要的少量结论，仍然不要粘贴 JSON、数组或字段名；' +

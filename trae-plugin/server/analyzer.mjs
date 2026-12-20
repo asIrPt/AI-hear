@@ -4,9 +4,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { analyzeBuffer, buildSummary, buildCompactSummary, hasFfmpeg } from './analyze-core.mjs';
+import { buildProsody } from './prosody-core.mjs';
 import { fetchMedia } from './download.mjs';
 
-const VERSION = '0.6.12';
+const VERSION = '0.6.13';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
 
 export async function analyzeMusic(
@@ -68,6 +69,30 @@ export async function analyzeMusic(
       ? buildSummary(analysis, alignment, filename, asrResult, lyricsLookup)
       : buildCompactSummary(analysis, alignment, filename, asrResult, lyricsLookup);
   return source ? { ...summary, source } : summary;
+}
+
+export async function analyzeProsody(filePath, asr = true, asrUrl, language = '') {
+  if (!filePath || typeof filePath !== 'string') throw new Error('缺少 file_path');
+  const absolute = path.resolve(filePath);
+  const stat = await fs.stat(absolute).catch(() => null);
+  if (!stat || !stat.isFile()) throw new Error(`语音文件不存在：${absolute}`);
+  if (stat.size > MAX_FILE_BYTES) {
+    throw new Error(`语音文件过大（上限 ${Math.round(MAX_FILE_BYTES / 1024 / 1024)}MB）`);
+  }
+  const buffer = await fs.readFile(absolute);
+  const { analysis, asr: asrResult } = await analyzeBuffer({
+    buffer,
+    filename: path.basename(absolute),
+    asr: asr !== false,
+    asrUrl,
+    language,
+    speech: true,
+    instruments: false,
+    vocal: false,
+    options: { frameSize: 4096, hopSize: 1024, minFrequency: 65, maxFrequency: 600, octaveFold: true },
+  });
+  const { text, prosody } = buildProsody(analysis, asrResult);
+  return { text, prosody, asr: asrResult || null };
 }
 
 export async function healthInfo() {

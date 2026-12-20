@@ -1,6 +1,6 @@
 {
   "name": "ai-hear",
-  "version": "0.6.12",
+  "version": "0.6.13",
   "repository": "https://github.com/asIrPt/ai-hear",
   "license": "MIT",
   "service": {
@@ -35,7 +35,7 @@
       "copy": "dir",
       "install": { "type": "npm", "cwd": "target" },
       "env": ["MUSIC_ANALYZER_URL"],
-      "commands": ["听歌", "听歌 <音频/视频URL>"],
+      "commands": ["/hear（别名 /听歌、aihear）", "/hear <音频/视频URL>"],
       "restart": "重启 Koishi 并确认本地插件已加载",
       "notes": "插件支持 audio/video/file 消息元素，也支持回复带音频的消息。"
     },
@@ -49,7 +49,7 @@
       "copy": "dir",
       "install": { "type": "none" },
       "env": ["MUSIC_ANALYZER_URL"],
-      "commands": ["#听歌", "#听歌 <音频/视频URL>"],
+      "commands": ["/hear（别名 /听歌、#听歌）", "/hear <音频/视频URL>"],
       "restart": "重启 Yunzai",
       "notes": "插件按 ESM 编写，假设位于 plugins/ai-hear/ 子目录。"
     },
@@ -63,7 +63,7 @@
       "copy": "file",
       "install": { "type": "pip", "requirements": "integrations/nonebot2/requirements.txt" },
       "env": ["MUSIC_ANALYZER_URL"],
-      "commands": ["听歌", "听歌 <音频/视频URL>"],
+      "commands": ["/hear（别名 /听歌、/aihear）", "/hear <音频/视频URL>", "直接发语音（转写+语气交给 master）"],
       "restart": "重启 NoneBot2",
       "notes": "请把 --bot-dir 指向 NoneBot 的插件目录（通常是 plugins/），安装器会把 ai_hear.py 放在该目录下；适配 OneBot v11。"
     },
@@ -77,7 +77,7 @@
       "copy": "dir",
       "install": { "type": "pip", "requirements": "integrations/qq-official/requirements.txt" },
       "env": ["QQ_BOT_APPID", "QQ_BOT_SECRET", "MUSIC_ANALYZER_URL"],
-      "commands": ["@机器人 发音频/视频附件", "听歌 <音频/视频URL>"],
+      "commands": ["@机器人 发音频/视频附件", "/hear <音频/视频URL>"],
       "run": "python main.py",
       "notes": "botpy 的频道/群聊/单聊事件名随版本略有差异。"
     },
@@ -96,7 +96,7 @@
         "artifactTarget": "plugins"
       },
       "env": ["MUSIC_ANALYZER_URL"],
-      "commands": ["听歌", "听歌 <音频/视频直链>"],
+      "commands": ["/hear（别名 听歌）", "/hear <音频/视频直链>"],
       "restart": "把构建出的 jar 放入 Mirai Console 的 plugins 目录并重启",
       "notes": "需要 JDK 17 和 Gradle 7.6.x（Mirai 2.16 依赖的 Shadow 6.0.0 与 Gradle 8 不兼容）；附件自动识别语音，视频建议使用直链。"
     },
@@ -110,7 +110,7 @@
       "copy": "dir",
       "install": { "type": "go" },
       "env": ["MUSIC_ANALYZER_URL"],
-      "commands": ["听歌", "听歌 <音频/视频直链>"],
+      "commands": ["/hear（别名 /听歌）", "/hear <音频/视频直链>"],
       "run": "go run .",
       "notes": "需要 Go 1.21+；如 go.mod 版本不匹配，按 go mod tidy 结果调整。"
     },
@@ -124,7 +124,7 @@
       "copy": "dir",
       "install": { "type": "npm", "cwd": "target" },
       "env": ["DISCORD_TOKEN", "MUSIC_ANALYZER_URL"],
-      "commands": ["!听歌", "!听歌 <音频/视频URL>"],
+      "commands": ["/hear link:<链接> 或 /hear audio:<附件>", "!hear / !听歌（前缀指令，可回复音频）"],
       "run": "npm start",
       "notes": "需要在 Discord Developer Portal 开启 Message Content Intent。"
     },
@@ -138,7 +138,7 @@
       "copy": "dir",
       "install": { "type": "npm", "cwd": "target" },
       "env": ["TELEGRAM_BOT_TOKEN", "MUSIC_ANALYZER_URL"],
-      "commands": ["/hear（回复语音/音频/视频）", "听歌 <音频/视频URL>"],
+      "commands": ["/hear（回复语音/音频/视频或带链接）", "听歌 <音频/视频URL>（别名）"],
       "run": "npm start",
       "notes": "Bot API 下载文件上限约 20MB；语音通常需要 ffmpeg，视频直链同样受 20MB 限制。"
     },
@@ -152,7 +152,7 @@
       "copy": "dir",
       "install": { "type": "pip", "requirements": "integrations/feishu/requirements.txt" },
       "env": ["FEISHU_APP_ID", "FEISHU_APP_SECRET", "MUSIC_ANALYZER_URL"],
-      "commands": ["@机器人 发语音/音频/视频", "听歌 <音频/视频URL>"],
+      "commands": ["@机器人 发语音/音频/视频", "/hear <音频/视频URL>"],
       "run": "python feishu_bot.py",
       "notes": "飞书开放平台需开启长连接事件订阅，并开通 im:message、im:resource 权限。"
     },
@@ -166,7 +166,7 @@
       "copy": "dir",
       "install": { "type": "npm", "cwd": "target" },
       "env": ["WECHATY_PUPPET", "MUSIC_ANALYZER_URL"],
-      "commands": ["直接发语音（自动分析）", "听歌 <音频/视频URL>"],
+      "commands": ["直接发语音（自动分析）", "/hear <音频/视频URL>（别名 听歌 <URL>）"],
       "run": "npm start",
       "notes": "需要额外安装可用的 Wechaty puppet；微信 SILK 语音由服务端内置 silk-wasm 处理。"
     }

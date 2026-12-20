@@ -13,7 +13,7 @@
  *
  * 用法：
  *   直接发送语音（自动分析）
- *   或发送「听歌 <音频/视频URL>」
+ *   或发送「/hear <音频/视频URL>」（别名「听歌 <URL>」）
  *
  * 注意：微信语音常见 SILK 格式，服务端需要能处理（ffmpeg 通常需额外转换）。
  */
@@ -47,7 +47,7 @@ bot.on('message', async (msg) => {
   if (msg.self()) return;
 
   const text = (msg.text() || '').trim();
-  const urlMatch = /^听歌\s+(https?:\/\/\S+)/.exec(text);
+  const urlMatch = /^(?:\/hear|听歌)\s+(https?:\/\/\S+)/i.exec(text);
 
   try {
     if (urlMatch) {

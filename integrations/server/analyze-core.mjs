@@ -50,7 +50,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.6.12 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.6.13 (+https://github.com/asIrPt/ai-hear)';
 /**
  * 歌词源顺序。每个源都可以单独关掉——这类接口随时会加登录或改签名，
  * 坏一个不该拖垮整条取词链。默认 LRCLIB（无鉴权、结构稳定）+ 网易云（中文覆盖好）。
@@ -237,7 +237,7 @@ async function decodeWithFfmpeg(inputPath, ffmpegPath = DEFAULT_FFMPEG) {
   }
 }
 
-async function transcribeAudio(buffer, filename, asrUrl = DEFAULT_ASR_URL, language = '') {
+async function transcribeAudio(buffer, filename, asrUrl = DEFAULT_ASR_URL, language = '', speech = false) {
   const controller = new AbortController();
   const timeoutMs = Number(process.env.ASR_TIMEOUT_MS) || 900000;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -246,6 +246,8 @@ async function transcribeAudio(buffer, filename, asrUrl = DEFAULT_ASR_URL, langu
       audioBase64: buffer.toString('base64'),
       filename,
     };
+    // 语音输入本身就是人声：跳过 Demucs 分轨与 VAD，避免短录音被分轨/VAD 削弱后误识别
+    if (speech) body.speech = true;
     const lang = String(language || '').trim().toLowerCase();
     if (lang && lang !== 'auto' && lang !== 'detect' && lang !== 'none') body.language = lang;
     const response = await fetch(asrUrl, {
@@ -1254,6 +1256,7 @@ async function lookupLrclibLyrics(trackName, artistName, durationSec, hasDuratio
  * @param {boolean} [input.asr] 无 LRC 时是否调用 ASR 生成歌词
  * @param {string} [input.asrUrl] ASR 服务地址
  * @param {string} [input.language] ASR 语言提示（zh / en…；空或 auto 为自动检测）
+ * @param {boolean} [input.speech] 语音输入（跳过 ASR 侧的 Demucs 人声分离与 VAD）
  * @param {object} [input.options] 分析参数（frameSize/hopSize/minFrequency/maxFrequency）
  */
 export async function analyzeBuffer({
@@ -1263,6 +1266,7 @@ export async function analyzeBuffer({
   asr = false,
   asrUrl = DEFAULT_ASR_URL,
   language = '',
+  speech = false,
   title = '',
   artist = '',
   instruments = true,
@@ -1360,7 +1364,7 @@ export async function analyzeBuffer({
       // 但它没有时间轴：用 ASR 的句子起点给它配时间，文字一个都不改。
       const knownLines = parseDescriptionLyrics(lyricsText);
       try {
-        asrResult = await transcribeAudio(asrBuffer, asrFilename, asrUrl, language);
+        asrResult = await transcribeAudio(asrBuffer, asrFilename, asrUrl, language, speech);
         const asrSegments = Array.isArray(asrResult.segments) ? asrResult.segments : [];
         if (knownLines.length >= 4 && asrSegments.length) {
           const knownLrc = lrcFromKnownLyrics(knownLines, asrSegments);

@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.6.12**
+当前版本：**0.6.13**
 
 ## 0. 先决条件
 
@@ -125,9 +125,23 @@ node trae-plugin/setup.mjs
 工具名（可能带 Trae 的 server 前缀）：
 
 - `analyze_music`（参数：`file_path`，或改传 `url` 抓链接，可选 `lrc_path`、`asr` 默认 true、`asr_url`、`title`、`artist`、`detail`、`vocal` 默认 false、`vocal_source`）
+- `analyze_prosody`（参数：`file_path`，可选 `asr` 默认 true、`asr_url`、`language`；分析语音的语气：语速/停顿/音高起伏/音量变化/重音词，不返回转写全文）
 - `music_analyzer_health`
 
-这个插件是自包含的，直接分析本地文件，不依赖 HTTP 分析服务；ASR 服务启动后会额外生成歌词。WAV/SILK 不需要 ffmpeg；MP3/OGG/FLAC 等需要本机 ffmpeg。
+这个插件是自包含的，直接分析本地文件，不依赖 HTTP 分析服务；ASR 服务启动后会额外生成歌词。WAV/SILK 不需要 ffmpeg；MP3/OGG/FLAC 等需要本机 ffmpeg。MCP `instructions` 与 `skills/ai-hear/SKILL.md` 要求 AI 只发感觉、不发数据（不主动贴 JSON、字段名或测量数字），并记着「这不是工作，就是一个享受的过程」。
+
+#### Trae 语音输入（替代云端转写）
+
+Trae 自带语音输入走云端 RTC 转写，打包在应用 JS 里，插件层无法接管，也不会把录音落盘。需要「语音输入 → 语气分析 + 本地录音」时，用仓库里的本机热键工具（Windows）：
+
+```bash
+node trae-plugin/voice/voice-input.mjs start              # 后台启动（默认热键 Ctrl+Alt+Space）
+node trae-plugin/voice/voice-input.mjs status
+node trae-plugin/voice/voice-input.mjs stop
+node trae-plugin/voice/voice-input.mjs process <音频文件>  # 单独分析并保存录音，打印要插入的文本
+```
+
+按一次热键开始录音，再按一次结束：用 ffmpeg 录麦克风（默认自动选第一个输入设备，`--mic` 或 `AI_HEAR_MIC` 可指定），调用 Trae 插件同一套本地分析内核做语气分析（ASR 8790 只用于词级时间戳与字数，不返回转写全文），录音存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（ffmpeg 转 64k MP3，失败保留 WAV；默认保留 50 个 / 30 天，`AI_HEAR_VOICE_DIR` 可改目录），再把 `[语气分析]` 与 `[录音已保存：<路径>]` 粘贴到当前窗口（Trae 输入框）。`--no-paste` 只放剪贴板不自动粘贴；`--hotkey` 改热键（也可用 `AI_HEAR_VOICE_HOTKEY`）；`--max-seconds` 改最长录音秒数（默认 300）。Trae 自带语音输入的默认快捷键在 Windows 上是 `Alt+V`，与默认热键不冲突，也可在 Trae 设置里关闭自带语音转写快捷键。
 
 如果 `.trae/mcp.json` 是只读的，把生成的配置交给用户，让其在 Trae 的 MCP 设置中手动添加：
 
@@ -202,7 +216,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.6.12","ffmpeg":true}
+{"ok":true,"version":"0.6.13","ffmpeg":true}
 ```
 
 ### HTTP 接口（不走 MCP 时）
@@ -214,9 +228,9 @@ node server.mjs
 {"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}
 ```
 
-返回 `{ "ok": true, "version": "0.6.12", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+返回 `{ "ok": true, "version": "0.6.13", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
 
-- `POST /prosody`：**语音输入用**。请求体与 `/analyze` 同构（`audioBase64` 或 `url`），返回 `{ ok, text, prosody, asr }`。口径是语音而不是音乐：语速（整段与发声段内分开给）、停顿次数/时长/最长一次、音高（中位、音域 5–95 分位、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词。**不报调性、和弦、情感标签**——那些构念在朗读上没有意义。帧参数固定为 hop 1024、音高上限 600 Hz、开子八度修正；停顿判据是「比语音电平（RMS 90 分位）低 20 dB、持续 ≥0.25 秒」，首尾空白不算停顿。时长低于约 10 秒时 `loudness.trend` 不可靠。MCP 工具名为 `analyze_prosody`。
+- `POST /prosody`：**语音输入用**。请求体与 `/analyze` 同构（`audioBase64` 或 `url`），返回 `{ ok, text, prosody, asr }`。口径是语音而不是音乐：语速（整段与发声段内分开给）、停顿次数/时长/最长一次、音高（中位、音域 5–95 分位、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词。**不报调性、和弦、情感标签**——那些构念在朗读上没有意义。帧参数固定为 hop 1024、音高上限 600 Hz、开子八度修正；停顿判据是「比语音电平（RMS 90 分位）低 20 dB、持续 ≥0.25 秒」，首尾空白不算停顿。时长低于约 10 秒时 `loudness.trend` 不可靠。语音输入本身就是人声，这一路向 ASR 发 `speech: true`，ASR 会跳过 Demucs 人声分离与 VAD（`/transcribe` 也接受 `speech: true` 或 `demucs: false`）——短录音经分轨/VAD 削弱后 Whisper 容易把中文听成英文套话。MCP 工具名为 `analyze_prosody`。
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
 
@@ -304,7 +318,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 1. 分析服务 `/health` 返回 `ok:true`。
 2. bot 启动日志无插件加载错误。
-3. 发送一条语音/音频/视频，并输入对应指令（如 `听歌`），bot 返回调性、情感等摘要。视频链接（含 B站 / YouTube / 抖音等平台页面，需服务端有 yt-dlp）也可以直接分析：bot 收到用户发的链接会把 URL 原样转发给服务端，只有平台附件由 bot 自己下载。
+3. 发送一条语音/音频/视频，并输入对应指令（统一为 `/hear`，原来的 `听歌` 保留为别名；各平台写法见 `manifest.json` 的 `commands`），bot 返回调性、情感等摘要。视频链接（含 B站 / YouTube / 抖音等平台页面，需服务端有 yt-dlp）也可以直接分析：bot 收到用户发的链接会把 URL 原样转发给服务端，只有平台附件由 bot 自己下载。
 
 ## 7. 安装器输出约定
 
@@ -313,7 +327,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.6.12",
+  "version": "0.6.13",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -340,6 +354,6 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.6.12`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.6.13`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
 
 推进规则：新增构念 / 新层走 minor，修 bug 与补端点走 patch；**发布前不允许留已知降级构念**（某条构念在真实入口上永远不可比，等同没实现）。服务重启后 `/health` 的版本要与记录里的 `analyzedBy` 一致；`impl` 只代表关系层，不代表测量侧。

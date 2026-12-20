@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.6.12';
+const VERSION = '0.6.13';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -502,7 +502,8 @@ server.registerTool(
     if (!file_path) return errorResult('需要 file_path');
     try {
       const data = await analyzeProsody(file_path, endpoint, asr, asr_url);
-      return { content: [{ type: 'text', text: `${data.text}\n\n${JSON.stringify(data.prosody)}` }] };
+      const { text: _transcript, ...prosody } = data.prosody || {};
+      return { content: [{ type: 'text', text: `${data.text}\n\n${JSON.stringify(prosody)}` }] };
     } catch (err) {
       return errorResult(err && err.message ? err.message : String(err));
     }

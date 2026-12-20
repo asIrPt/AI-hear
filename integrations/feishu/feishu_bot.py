@@ -17,7 +17,7 @@
 
 用法：
     在群里 @机器人 发送语音、音频文件或视频
-    或 @机器人 发送「听歌 <音频/视频URL>」
+    或 @机器人 发送「/hear <音频/视频URL>」（别名「听歌 <URL>」）
 """
 import base64
 import json
@@ -35,7 +35,7 @@ from lark_oapi.api.im.v1 import (
 
 APP_ID = os.getenv("FEISHU_APP_ID", "")
 APP_SECRET = os.getenv("FEISHU_APP_SECRET", "")
-__version__ = "0.6.12"
+__version__ = "0.6.13"
 ENDPOINT = os.getenv("MUSIC_ANALYZER_URL", "http://127.0.0.1:8787/analyze")
 AUDIO_EXT = (".mp3", ".wav", ".flac", ".m4a", ".ogg", ".oga", ".opus", ".aac", ".amr", ".silk")
 VIDEO_EXT = (".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".flv", ".ts", ".3gp")

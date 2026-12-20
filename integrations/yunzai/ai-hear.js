@@ -5,8 +5,8 @@
  * 前置：启动 integrations/server 的 HTTP 服务。
  *
  * 指令：
- *   #听歌              （附带语音/音频/视频）
- *   #听歌 <音频/视频直链>
+ *   /hear              （附带语音/音频/视频；别名 /听歌、#听歌）
+ *   /hear <音频/视频直链>
  */
 import plugin from '../../lib/plugins/plugin.js';
 
@@ -59,16 +59,16 @@ export class AiHear extends plugin {
       dsc: '分析音频/视频的调性、旋律、和声、节奏与情感',
       event: 'message',
       priority: 5000,
-      rule: [{ reg: '^#听歌', fnc: 'handle' }],
+      rule: [{ reg: '^[/#]?(?:hear|听歌)(?:\\s|$)', fnc: 'handle' }],
     });
   }
 
   async handle() {
-    const text = (this.e.msg || '').replace(/^#听歌\s*/, '').trim();
+    const text = (this.e.msg || '').replace(/^[/#]?(?:hear|听歌)\s*/i, '').trim();
     const audio = findAudioUrl(this.e, text);
 
     if (!audio) {
-      return this.reply('请发送语音/音频/视频，或使用「#听歌 <音频/视频链接>」');
+      return this.reply('请发送语音/音频/视频，或使用「/hear <音频/视频链接>」');
     }
 
     try {

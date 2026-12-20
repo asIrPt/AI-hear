@@ -17,7 +17,7 @@ import re
 import botpy
 import httpx
 
-__version__ = "0.6.12"
+__version__ = "0.6.13"
 
 ENDPOINT = os.getenv("MUSIC_ANALYZER_URL", "http://127.0.0.1:8787/analyze")
 AUDIO_EXT = (".mp3", ".wav", ".ogg", ".flac", ".m4a", ".amr", ".silk", ".opus")
@@ -91,7 +91,7 @@ class AiHearClient(botpy.Client):
             if match:
                 link = match.group(0)
             else:
-                await message.reply(content="请上传音频/视频附件，或发送音频/视频链接")
+                await message.reply(content="请上传音频/视频附件，或发送 /hear <音频/视频链接>")
                 return
 
         try:

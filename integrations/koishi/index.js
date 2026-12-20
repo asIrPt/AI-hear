@@ -5,8 +5,8 @@
  * 用法：把本文件夹复制到 Koishi 的 node_modules 或插件目录，或直接作为本地插件加载。
  *
  * 指令：
- *   听歌              （附带语音/音频/视频文件）
- *   听歌 <音频/视频直链>
+ *   /hear              （附带语音/音频/视频文件；别名 /听歌、aihear）
+ *   /hear <音频/视频直链>
  */
 const DEFAULT_ENDPOINT = 'http://127.0.0.1:8787/analyze';
 
@@ -84,13 +84,14 @@ module.exports = {
     const logger = ctx.logger ? ctx.logger('ai-hear') : console;
 
     ctx
-      .command('aihear [...target]', '分析音频/视频的调性、旋律、和声与情感')
+      .command('hear [...target]', '分析音频/视频的调性、旋律、和声与情感')
       .alias('听歌')
+      .alias('aihear')
       .action(async ({ session }, ...target) => {
         const text = target.join(' ').trim();
         const audio = findAudio(session, text);
         if (!audio) {
-          return '请发送语音/音频/视频文件，或使用「听歌 <音频/视频链接>」';
+          return '请发送语音/音频/视频文件，或使用「/hear <音频/视频链接>」';
         }
 
         try {

@@ -4,8 +4,8 @@ package main
 //
 // 前置：启动 integrations/server 的 HTTP 服务。
 // 指令：
-//   听歌              （附带语音/音频/视频）
-//   听歌 <音频/视频直链>
+//   /hear              （附带语音/音频/视频；别名 /听歌）
+//   /hear <音频/视频直链>
 //
 // 运行：
 //   go mod tidy
@@ -54,7 +54,7 @@ func endpoint() string {
 }
 
 func init() {
-	zero.OnCommand("听歌").SetBlock(true).Handle(func(ctx *zero.Ctx) {
+	zero.OnCommandGroup([]string{"hear", "听歌"}).SetBlock(true).Handle(func(ctx *zero.Ctx) {
 		audioURL := ""
 		for _, segment := range ctx.Event.Message {
 			if segment.Type == "record" || segment.Type == "audio" || segment.Type == "video" || segment.Type == "file" {
@@ -69,7 +69,7 @@ func init() {
 			link = urlPattern.FindString(ctx.Event.RawMessage)
 		}
 		if audioURL == "" && link == "" {
-			ctx.Send(message.Text("请发送语音/音频/视频，或使用「听歌 <音频/视频链接>」"))
+			ctx.Send(message.Text("请发送语音/音频/视频，或使用「/hear <音频/视频链接>」"))
 			return
 		}
 

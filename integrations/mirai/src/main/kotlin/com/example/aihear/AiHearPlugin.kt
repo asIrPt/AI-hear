@@ -27,14 +27,14 @@ import java.util.Base64
  * 前置：启动 integrations/server 的 HTTP 服务。
  *
  * 指令：
- *   听歌              （附带语音）
- *   听歌 <音频/视频直链>
+ *   /hear              （附带语音；别名 /听歌、听歌）
+ *   /hear <音频/视频直链>
  */
 object AiHearPlugin : KotlinPlugin(
     JvmPluginDescription(
         id = "com.example.aihear",
         name = "ai-hear",
-        version = "0.6.12",
+        version = "0.6.13",
     ) {
         author("you")
         info("分析音频的调性、旋律、和声、节奏与情感")
@@ -55,13 +55,13 @@ object AiHearPlugin : KotlinPlugin(
 
     private suspend fun handle(event: MessageEvent) {
         val plain = event.message.contentToString().trim()
-        if (!plain.startsWith("听歌")) return
+        if (Regex("^[/#]?(?:hear|听歌)(?:\\s|$)", RegexOption.IGNORE_CASE).find(plain) == null) return
 
         val link = Regex("https?://\\S+").find(plain)?.value
         val voiceUrl = event.message.filterIsInstance<Voice>().firstOrNull()?.url
 
         if (link.isNullOrBlank() && voiceUrl.isNullOrBlank()) {
-            event.subject.sendMessage("请发送语音/音频，或使用「听歌 <音频/视频链接>」")
+            event.subject.sendMessage("请发送语音/音频，或使用「/hear <音频/视频链接>」")
             return
         }
 

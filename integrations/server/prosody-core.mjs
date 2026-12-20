@@ -240,11 +240,15 @@ export function buildProsody(analysis, asr = null) {
 /** 给模型看的中文描述：一句话一行，不堆 JSON */
 export function prosodyText(prosody) {
   const { speechRate, pauses, pitch, loudness, emphasis } = prosody;
+  const pitchLine =
+    pitch.medianHz == null
+      ? '音高：未检测到清晰音高'
+      : `音高：中位 ${pitch.medianNote}（${pitch.medianHz} Hz）· 音域 ${pitch.lowNote}–${pitch.highNote}（${pitch.rangeSemitones} 半音）· 波动 ±${pitch.variabilitySemitones} 半音 · 轮廓${pitch.contour || '未知'} · 句尾 ${pitch.tailDeltaSemitones == null ? '未知' : `${pitch.tailDeltaSemitones} 半音`}`;
   const lines = [
     `${prosody.durationSec} 秒 · ${prosody.characters} 字`,
     `语速：整段 ${speechRate.perSecTotal} 字/秒，发声段内 ${speechRate.perSecSpeaking} 字/秒`,
     `停顿：${pauses.count} 次，共 ${pauses.totalSec} 秒（占 ${Math.round(pauses.ratio * 100)}%），最长 ${pauses.longestSec} 秒；首尾空白 ${pauses.leadingSec}/${pauses.trailingSec} 秒`,
-    `音高：中位 ${pitch.medianNote}（${pitch.medianHz} Hz）· 音域 ${pitch.lowNote}–${pitch.highNote}（${pitch.rangeSemitones} 半音）· 波动 ±${pitch.variabilitySemitones} 半音 · 轮廓${pitch.contour} · 句尾 ${pitch.tailDeltaSemitones} 半音`,
+    pitchLine,
     `音量：平均 ${loudness.meanDb} dB · 动态 ${loudness.rangeDb} dB · 趋势${loudness.trend || '未知'}`,
     `重音：${
       emphasis.length

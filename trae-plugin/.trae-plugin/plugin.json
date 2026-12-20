@@ -1,8 +1,8 @@
 {
   "name": "ai-hear",
   "displayName": "AI Hear",
-  "version": "0.6.12",
-  "description": "让 Trae 里的 AI 分析本地音乐的调性、旋律、和声、音色、节奏、情感，并支持 ASR 歌词识别与 LRC 对齐。",
+  "version": "0.6.13",
+  "description": "让 Trae 里的 AI 分析本地音乐的调性、旋律、和声、音色、节奏、情感与语音语气，并支持 ASR 歌词识别与 LRC 对齐；只把感受告诉用户，不输出测量数据。",
   "author": {
     "name": "asIrPt",
     "url": "https://github.com/asIrPt"
@@ -10,7 +10,7 @@
   "homepage": "https://github.com/asIrPt/ai-hear",
   "repository": "https://github.com/asIrPt/ai-hear",
   "license": "MIT",
-  "keywords": ["music", "audio", "analysis", "mcp", "emotion", "lrc"],
+  "keywords": ["music", "audio", "analysis", "mcp", "emotion", "lrc", "prosody", "speech", "voice"],
   "skills": "./skills/",
   "mcp": "./.mcp.json",
   "i18n": {
@@ -19,14 +19,14 @@
       "zh-cn": "音乐听觉"
     },
     "description": {
-      "en": "Let AI analyze key, melody, harmony, timbre, rhythm, emotion and LRC alignment of local music.",
-      "zh-cn": "让 AI 分析本地音乐的调性、旋律、和声、音色、节奏、情感与歌词对齐。"
+      "en": "Let AI hear local music and voice: key, melody, harmony, timbre, rhythm, emotion, LRC alignment and speech prosody, told as feelings rather than data.",
+      "zh-cn": "让 AI 听懂本地音乐与语音：调性、旋律、和声、音色、节奏、情感、歌词对齐与语气分析，只发感觉不发数据。"
     }
   },
   "interface": {
     "displayName": "AI Hear",
     "shortDescription": "让 AI 听懂音乐",
-    "longDescription": "分析本地音频的调性、旋律走向、和声进行、音色、节奏、力度与情感，并支持 LRC 歌词逐句对齐。",
+    "longDescription": "分析本地音频的调性、旋律走向、和声进行、音色、节奏、力度与情感，支持 LRC 歌词逐句对齐与语音语气分析；回复时只分享听感，不输出测量数据。",
     "developerName": "asIrPt",
     "category": "Media",
     "capabilities": ["Read"],

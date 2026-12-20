@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.6.12**
+> 当前版本：**0.6.13**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -40,7 +40,7 @@ ai-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.6.12）
+├─ VERSION                  # 仓库版本（0.6.13）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -134,7 +134,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 安装器会创建 Python venv、安装依赖并下载模型，然后在 `http://127.0.0.1:8790` 启动 ASR 服务。Whisper 后端首次会安装 CUDA 版 PyTorch（约 2.7GB），并下载 `large-v3-turbo`（约 1.6GB）；Demucs 权重（`htdemucs` 约 80MB、`htdemucs_6s` 约 52MB）也会在这一步预下载到 `~/.cache/torch/hub/checkpoints`，不再等到第一次分离时才拉。显存不足或 CUDA 不可用时自动回退 CPU。乐器时间线会额外下载 AudioSet AST 模型（约 350MB）。
 
 - `GET /health`：检查后端、模型、设备、乐器模型加载状态
-- `POST /transcribe`：音频 Base64 → 带时间戳的识别段落
+- `POST /transcribe`：音频 Base64 → 带时间戳的识别段落；可选 `language`（`zh` / `en`…）、`speech: true` 或 `demucs: false`（跳过 Demucs 人声分离与 VAD，语音输入用）
 - `POST /instruments`：音频 Base64 → 按 10 秒窗口返回乐器时间线与整曲汇总
 - `POST /vocal`：音频 Base64 → Demucs 分离人声轨，返回 16k 单声道 WAV 的 Base64；同时按 10 秒窗给这条“人声轨”本身做一次乐器分类（`stemInstruments`），供分析侧判断它到底像不像人声
 
@@ -284,7 +284,23 @@ node trae-plugin/setup.mjs
 工具：
 
 - `analyze_music`：参数 `file_path` 或 `url`（二选一，`url` 为直链或平台页面），可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`（默认 `compact`）、`vocal`（默认 false）、`vocal_source`
+- `analyze_prosody`：分析语音的语气（语速/停顿/音高起伏/音量变化/重音词），参数 `file_path`，可选 `asr`（默认 true）、`asr_url`、`language`；ASR 只用于词级时间戳与字数，不返回转写全文
 - `music_analyzer_health`：检查 ffmpeg / Node 状态
+
+插件的 MCP `instructions` 与 `skills/ai-hear/SKILL.md` 要求 Trae 里的 AI **只发感觉、不发数据**：不主动输出 JSON、字段名或测量数字，用自然语言分享听到的画面与情绪；只有用户明确追问技术细节时才给少量结论。同时提醒 AI：这不是工作，就是一个享受的过程。
+
+#### Trae 语音输入（替代云端转写）
+
+Trae 自带语音输入走云端 RTC 转写，打包在应用 JS 里，插件层无法接管，也不会把录音落盘。需要「语音输入 → 语气分析 + 本地录音」时，用 `trae-plugin/voice/` 的本机热键工具（Windows）：
+
+```powershell
+node trae-plugin/voice/voice-input.mjs start     # 后台启动，默认热键 Ctrl+Alt+Space
+node trae-plugin/voice/voice-input.mjs status
+node trae-plugin/voice/voice-input.mjs stop
+node trae-plugin/voice/voice-input.mjs process D:\path\voice.mp3   # 单独分析并保存录音
+```
+
+按一次热键开始录音，再按一次结束：工具用 ffmpeg 录麦克风（默认自动取第一个输入设备，`--mic` 或 `AI_HEAR_MIC` 可指定），调用 Trae 插件同一套本地分析内核做语气分析（ASR 8790 只用于词级时间戳与字数，不返回转写全文），把录音存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（ffmpeg 转 64k MP3，失败保留 WAV；默认保留最近 50 个、超过 30 天删除，`AI_HEAR_VOICE_DIR` 可改目录），再把 `[语气分析]` 与 `[录音已保存：<路径>]` 粘贴到当前窗口（Trae 输入框）。`--no-paste` 只放进剪贴板不自动粘贴；`--hotkey` 改热键（也可用 `AI_HEAR_VOICE_HOTKEY`）；`--max-seconds` 改最长录音秒数（默认 300）。Trae 自带语音输入的默认快捷键在 Windows 上是 `Alt+V`，与默认热键不冲突，也可在 Trae 设置里关闭自带语音转写快捷键。录音里的内容之后可以直接交给 `analyze_prosody`，对着语音输入唱歌时交给 `analyze_music`。
 
 ASR 服务启动后，插件会在没有 LRC 时自动识别歌词并逐句对齐；未启动时仍会返回音乐分析，只是没有歌词。
 
@@ -405,7 +421,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.6.12","ffmpeg":true}
+{"ok":true,"version":"0.6.13","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -446,7 +462,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.6.12","ffmpeg":true}
+{"ok":true,"version":"0.6.13","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -539,7 +555,7 @@ curl -s http://127.0.0.1:8787/analyze -H 'content-type: application/json' \
 
 ### `POST /prosody`（语气分析）
 
-给语音输入用的端点：ASR 只给“说了什么”，这里额外给“怎么说的”。请求体和 `/analyze` 同构，`audioBase64` 与 `url` 二选一：
+给语音输入用的端点：ASR 只给“说了什么”，这里额外给“怎么说的”。请求体和 `/analyze` 同构，`audioBase64` 与 `url` 二选一。语音输入本身就是人声，这一路向 ASR 发 `speech: true`，跳过 Demucs 人声分离与 VAD——短录音经分轨/VAD 削弱后 Whisper 容易把中文听成英文套话（`/transcribe` 也接受 `speech: true` 或 `demucs: false`）：
 
 ```bash
 curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
@@ -551,7 +567,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 ```json
 {
   "ok": true,
-  "version": "0.6.12",
+  "version": "0.6.13",
   "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
   "prosody": {
     "durationSec": 6.4,
@@ -663,8 +679,8 @@ npm install
 把该目录作为本地插件加载到 Koishi，或复制到 Koishi 的插件目录。指令：
 
 ```text
-听歌              （附带语音/音频/视频文件）
-听歌 <音频/视频链接>
+/hear              （附带语音/音频/视频文件；别名 /听歌、aihear）
+/hear <音频/视频链接>
 ```
 
 支持 `audio` / `video` / `file` 消息元素，也支持回复带音频的消息。
@@ -682,8 +698,8 @@ Yunzai/plugins/ai-hear/ai-hear.js
 重启 Yunzai 后使用：
 
 ```text
-#听歌
-#听歌 <音频/视频链接>
+/hear              （别名 /听歌、#听歌）
+/hear <音频/视频链接>
 ```
 
 该版本按 ESM 编写，路径 `../../lib/plugins/plugin.js` 假设插件位于 `plugins/ai-hear/` 子目录。不同 Yunzai 分支的附件字段可能不同，URL 方式最稳定。
@@ -700,11 +716,12 @@ pip install -r requirements.txt
 把 `ai_hear.py` 放入 NoneBot 插件目录后重启。使用：
 
 ```text
-发送/回复一条语音后发送「听歌」
-听歌 <音频/视频链接>
+直接发一条语音：自动走 /prosody 转写 + 语气分析，并把「转写 + 语气」当成用户说的一句话交给 aigf_master
+发送/回复一条语音后发送「/hear」：走 /analyze 做音乐分析
+/hear <音频/视频链接>        （别名 /听歌、/aihear）
 ```
 
-适配 OneBot v11 的 `record` / `audio` / `video` / `file` 消息段。如果协议端不提供 `url`，需要先由协议端或额外逻辑转成可下载地址。
+语音消息（OneBot v11 `record` 段）优先把 `url` 发给 `/prosody`（`MUSIC_PROSODY_URL` 可改地址，默认由 `MUSIC_ANALYZER_URL` 的 `/analyze` 换成 `/prosody`；`MUSIC_PROSODY_LANGUAGE` 默认 `zh`），拿到转写与语气后改写成同一条用户的文本消息（保留 @ 机器人）交给 `nonebot_plugin_aigf_master` 继续对话；没装 master 时直接回复转写与语气。`url` 不可用（例如协议端给的是本地文件/内网地址）时会下载语音改以 `audioBase64` 兜底提交。带 `/hear`（或别名「听歌」「aihear」）的语音仍走音乐分析；`audio` / `video` / `file` 消息段用 `/hear` 触发。
 
 ### QQ 官方机器人（botpy）
 
@@ -718,7 +735,7 @@ $env:QQ_BOT_SECRET = "..."
 python main.py
 ```
 
-上传音频/视频附件，或发送音频/视频链接。botpy 的频道/群聊/单聊事件名随版本略有差异，代码中已用兼容写法；如你的版本回调名不同，按官方文档调整。
+上传音频/视频附件，或发送音频/视频链接（也可写 `/hear <链接>`，指令本身不参与匹配）。botpy 的频道/群聊/单聊事件名随版本略有差异，代码中已用兼容写法；如你的版本回调名不同，按官方文档调整。
 
 ### Mirai
 
@@ -732,8 +749,8 @@ gradle buildPlugin
 将 `build/mirai/` 下的插件 jar 放入 Mirai Console 的 `plugins` 目录。指令：
 
 ```text
-听歌
-听歌 <音频/视频链接>
+/hear              （别名 听歌、/听歌）
+/hear <音频/视频链接>
 ```
 
 需要 JDK 17 + Gradle 7.6.x。Mirai 2.16 依赖的 Shadow 6.0.0 与 Gradle 8 不兼容（Gradle 8 移除了 `MavenPlugin`），所以不要用 Gradle 8 构建。`Voice.url` 的可用性取决于 Mirai 版本；如果拿不到语音直链，使用 URL 方式最稳。
@@ -764,9 +781,12 @@ npm start
 需要在 Discord Developer Portal 开启 **Message Content Intent**。指令：
 
 ```text
-!听歌              （附带音频/视频文件，或回复一条音频/视频）
-!听歌 <音频/视频链接>
+/hear link:<音频/视频链接>     （斜杠指令，也可用 audio:<附件> 选项）
+!hear / !听歌                  （前缀指令：附带音频/视频文件，或回复一条音频/视频）
+!hear <音频/视频链接>
 ```
+
+启动时会自动注册全局斜杠指令 `/hear`，并给已加入的服务器各注册一份以便立即生效；`AI_HEAR_PREFIX` 可改前缀（默认 `!hear`，`!听歌` 始终保留为别名）。
 
 ### Telegram（grammY）
 
@@ -782,8 +802,8 @@ npm start
 用法：
 
 ```text
-/hear              （回复一条语音/音频/视频）
-听歌 <音频/视频链接>
+/hear              （回复一条语音/音频/视频，或 /hear <音频/视频链接>）
+听歌 <音频/视频链接>  （别名）
 ```
 
 Telegram Bot API 下载文件上限约 20MB；语音通常是 OGG/Opus，需要 ffmpeg。
@@ -806,7 +826,7 @@ python feishu_bot.py
 - 订阅 `im.message.receive_v1`
 - 开通 `im:message`、`im:resource` 权限
 
-群内 @机器人 发送语音/音频/视频，或发送 `听歌 <音频/视频链接>`。
+群内 @机器人 发送语音/音频/视频，或发送 `/hear <音频/视频链接>`（别名 `听歌 <链接>`）。
 
 ### 微信（Wechaty）
 
@@ -820,7 +840,7 @@ $env:WECHATY_PUPPET = "wechaty-puppet-wechat4u"
 npm start
 ```
 
-扫码登录后，收到的语音会自动分析；也可以发送 `听歌 <音频/视频链接>`。Wechaty 需要可用的 puppet，不同微信协议的稳定性差异较大。
+扫码登录后，收到的语音会自动分析；也可以发送 `/hear <音频/视频链接>`（别名 `听歌 <链接>`）。Wechaty 需要可用的 puppet，不同微信协议的稳定性差异较大。
 
 > 所有 bot 适配器收到用户发的链接时，都会把 URL 原样交给分析服务端的 `url` 字段解析（B站 / YouTube / 抖音等平台页面由服务端用 yt-dlp 抓取）；只有平台附件（语音、文件、视频消息里的 CDN 地址）才由 bot 自己下载后以 `audioBase64` 提交。因此平台页面能否读取取决于**服务端所在机器**是否装了 yt-dlp。
 
@@ -841,19 +861,19 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.6.12**，见根目录 `VERSION`。
+当前仓库版本 **0.6.13**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.6.12
-- `integrations/server/package.json`：0.6.12
-- `integrations/asr`：0.6.12
-- Koishi / Discord / Telegram / WeChat 适配器：0.6.12
-- Mirai 插件描述：0.6.12
-- `integrations/deepseek-harness`：0.6.12
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.12
-- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.12
-- `integrations/workbuddy`：0.6.12
-- `trae-plugin`：0.6.12
-- `manifest.json` / `AGENTS.md`：0.6.12
+- `package.json`（分析内核）：0.6.13
+- `integrations/server/package.json`：0.6.13
+- `integrations/asr`：0.6.13
+- Koishi / Discord / Telegram / WeChat 适配器：0.6.13
+- Mirai 插件描述：0.6.13
+- `integrations/deepseek-harness`：0.6.13
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.13
+- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.13
+- `integrations/workbuddy`：0.6.13
+- `trae-plugin`：0.6.13
+- `manifest.json` / `AGENTS.md`：0.6.13
 
 ## 已知限制
 
