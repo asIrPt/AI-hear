@@ -4,7 +4,7 @@
  */
 import { analyzeMusic, analyzeProsody, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.6.13';
+const VERSION = '0.6.14';
 
 const TOOLS = [
   {

@@ -17,7 +17,7 @@ import re
 import botpy
 import httpx
 
-__version__ = "0.6.13"
+__version__ = "0.6.14"
 
 ENDPOINT = os.getenv("MUSIC_ANALYZER_URL", "http://127.0.0.1:8787/analyze")
 AUDIO_EXT = (".mp3", ".wav", ".ogg", ".flac", ".m4a", ".amr", ".silk", ".opus")

@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.6.13**
+> 当前版本：**0.6.14**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -42,7 +42,7 @@ ai-hear/
 ├─ voice-input/             # 独立的本机热键语音输入（设置窗口 + 宿主，不绑定 Trae）
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.6.13）
+├─ VERSION                  # 仓库版本（0.6.14）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -435,7 +435,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.6.13","ffmpeg":true}
+{"ok":true,"version":"0.6.14","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -476,7 +476,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.6.13","ffmpeg":true}
+{"ok":true,"version":"0.6.14","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -581,7 +581,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 ```json
 {
   "ok": true,
-  "version": "0.6.13",
+  "version": "0.6.14",
   "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
   "prosody": {
     "durationSec": 6.4,
@@ -876,19 +876,19 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.6.13**，见根目录 `VERSION`。
+当前仓库版本 **0.6.14**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.6.13
-- `integrations/server/package.json`：0.6.13
-- `integrations/asr`：0.6.13
-- Koishi / Discord / Telegram / WeChat 适配器：0.6.13
-- Mirai 插件描述：0.6.13
-- `integrations/deepseek-harness`：0.6.13
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.13
-- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.13
-- `integrations/workbuddy`：0.6.13
-- `trae-plugin`：0.6.13
-- `manifest.json` / `AGENTS.md`：0.6.13
+- `package.json`（分析内核）：0.6.14
+- `integrations/server/package.json`：0.6.14
+- `integrations/asr`：0.6.14
+- Koishi / Discord / Telegram / WeChat 适配器：0.6.14
+- Mirai 插件描述：0.6.14
+- `integrations/deepseek-harness`：0.6.14
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.14
+- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.14
+- `integrations/workbuddy`：0.6.14
+- `trae-plugin`：0.6.14
+- `manifest.json` / `AGENTS.md`：0.6.14
 
 ## 已知限制
 
