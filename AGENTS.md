@@ -130,18 +130,21 @@ node trae-plugin/setup.mjs
 
 这个插件是自包含的，直接分析本地文件，不依赖 HTTP 分析服务；ASR 服务启动后会额外生成歌词。WAV/SILK 不需要 ffmpeg；MP3/OGG/FLAC 等需要本机 ffmpeg。MCP `instructions` 与 `skills/ai-hear/SKILL.md` 要求 AI 只发感觉、不发数据（不主动贴 JSON、字段名或测量数字），并记着「这不是工作，就是一个享受的过程」。
 
-#### Trae 语音输入（替代云端转写）
+#### 本机语音输入（独立功能，Windows）
 
-Trae 自带语音输入走云端 RTC 转写，打包在应用 JS 里，插件层无法接管，也不会把录音落盘。需要「语音输入 → 语气分析 + 本地录音」时，用仓库里的本机热键工具（Windows）：
+`voice-input/` 提供独立的本机热键语音输入，不绑定 Trae：任意窗口按热键录音，结束后做 ASR 转写 + 语气分析 + 保存录音，再把勾选的内容粘贴回当前窗口。需要设置时打开窗口：
 
 ```bash
-node trae-plugin/voice/voice-input.mjs start              # 后台启动（默认热键 Ctrl+Alt+Space）
-node trae-plugin/voice/voice-input.mjs status
-node trae-plugin/voice/voice-input.mjs stop
-node trae-plugin/voice/voice-input.mjs process <音频文件>  # 单独分析并保存录音，打印要插入的文本
+node voice-input/voice-input.mjs gui                       # 打开设置窗口（也可双击 voice-input/voice-input.cmd）
+node voice-input/voice-input.mjs start                     # 后台启动（按配置）
+node voice-input/voice-input.mjs status
+node voice-input/voice-input.mjs stop
+node voice-input/voice-input.mjs process <音频文件>         # 单独分析并保存录音，打印要插入的文本
 ```
 
-按一次热键开始录音，再按一次结束：用 ffmpeg 录麦克风（默认自动选第一个输入设备，`--mic` 或 `AI_HEAR_MIC` 可指定），调用 Trae 插件同一套本地分析内核做语气分析（ASR 8790 只用于词级时间戳与字数，不返回转写全文），录音存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（ffmpeg 转 64k MP3，失败保留 WAV；默认保留 50 个 / 30 天，`AI_HEAR_VOICE_DIR` 可改目录），再把 `[语气分析]` 与 `[录音已保存：<路径>]` 粘贴到当前窗口（Trae 输入框）。`--no-paste` 只放剪贴板不自动粘贴；`--hotkey` 改热键（也可用 `AI_HEAR_VOICE_HOTKEY`）；`--max-seconds` 改最长录音秒数（默认 300）。Trae 自带语音输入的默认快捷键在 Windows 上是 `Alt+V`，与默认热键不冲突，也可在 Trae 设置里关闭自带语音转写快捷键。
+设置窗口里可以录制新热键（需含 Ctrl / Alt / Shift / Win，Esc 取消，默认 `Ctrl+Alt+Space`）、勾选插入内容（`[语音转写]` / `[语气分析]` / `[录音已保存：路径]`，至少一项）、选麦克风、最长录音秒数（默认 300）与是否自动粘贴；状态区可启动/停止宿主并打开录音目录。配置保存在 `<仓库>/.ai-hear/voice-config.json`（`hotkey` / `mic` / `maxSeconds` / `autoPaste` / `includeTranscript` / `includeProsody` / `includeSaved`），也可用 `config --set key=value` 查看修改，或 `apply --set key=value` 保存并重启宿主（失败自动回滚）。录制热键时设置窗口会暂时停掉宿主，避免旧热键触发录音。
+
+按一次热键开始录音，再按一次结束：用 ffmpeg 录麦克风（默认自动选第一个输入设备），调用 Trae 插件同一套本地分析内核做语气分析（ASR 8790 负责转写与字词时间戳），录音存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（ffmpeg 转 64k MP3，失败保留 WAV；默认保留 50 个 / 30 天，`AI_HEAR_VOICE_DIR` 可改目录）。旧路径 `trae-plugin/voice/voice-input.mjs` 仍可用，会转发到 `voice-input/voice-input.mjs`。Trae 自带语音输入的默认快捷键在 Windows 上是 `Alt+V`，与默认热键不冲突，也可在 Trae 设置里关闭自带语音转写快捷键。完整使用说明与注意事项见 `voice-input/使用说明.md`。
 
 如果 `.trae/mcp.json` 是只读的，把生成的配置交给用户，让其在 Trae 的 MCP 设置中手动添加：
 

@@ -7,10 +7,11 @@ param(
   [switch]$NoPaste
 )
 
-# ai-hear local voice input host (Windows).
+# ai-hear standalone voice input host (Windows).
 # Global hotkey toggles microphone recording via ffmpeg dshow; on stop it runs
-# `node voice-input.mjs process <wav>` (prosody analysis + save recording) and
-# pastes the returned text into the foreground window (Trae chat input).
+# `node voice-input.mjs process <wav>` (ASR transcript + prosody + save recording,
+# content chosen in the settings window) and pastes the returned text into the
+# foreground window. Tray menu opens the settings window (gui.ps1).
 # Keep this file ASCII-only: Windows PowerShell 5 reads BOM-less files as ANSI.
 
 $ErrorActionPreference = "Stop"
@@ -341,7 +342,7 @@ function Stop-Recording {
   # Ignore hotkey briefly after paste to avoid repeat triggers from focus changes
   $script:IgnoreHotkeyUntil = (Get-Date).AddSeconds(3)
   Set-Idle
-  Show-Tip "Prosody analysis inserted"
+  Show-Tip "Voice input inserted"
 }
 
 function Test-HotkeyDown {
@@ -432,6 +433,20 @@ try {
   $menu = New-Object System.Windows.Forms.ContextMenuStrip
   $itemToggle = $menu.Items.Add("Start / Stop recording")
   $itemToggle.Add_Click({ Handle-Hotkey })
+  $itemSettings = $menu.Items.Add("Settings...")
+  $itemSettings.Add_Click({
+    try {
+      $gui = Join-Path (Split-Path -Parent $Processor) "gui.ps1"
+      if (Test-Path -LiteralPath $gui) {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = "powershell.exe"
+        $psi.Arguments = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $gui + '" -Node "' + $Node + '"'
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        [void][System.Diagnostics.Process]::Start($psi)
+      }
+    } catch {}
+  })
   $itemExit = $menu.Items.Add("Exit")
   $itemExit.Add_Click({ Exit-Host })
   $script:Notify.ContextMenuStrip = $menu

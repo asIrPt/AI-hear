@@ -23,6 +23,7 @@
 - **极短素材**：时长不足 8 秒（4 小节 4/4 拍 @ 120 BPM，约一个乐句）时，结果里多一个 `shortClip` 字段与一句说明——调性靠和弦统计、情绪靠音色与节奏统计，短于一个乐句这些量都还在但没有统计意义，只标注、不屏蔽
 - **歌词对齐**：解析 LRC，逐句对齐旋律、和弦、响度
 - **语气分析**：`POST /prosody`（MCP 工具 `analyze_prosody`）把测量换成语音口径——语速（整段与发声段内分开给）、停顿次数与时长、音高起伏（中位音高 / 音域 / 波动 / 轮廓 / 句尾）、音量变化与重音词。给语音输入用：ASR 只告诉你「说了什么」，它额外告诉你「怎么说的」。这一路不报调性、和弦与情感标签——那些是音乐构念，套在朗读上没有意义
+- **本机语音输入**：`voice-input/` 是独立的 Windows 热键语音输入工具（不绑定 Trae）——全局热键录音，结束后做 ASR 转写 + 语气分析 + 保存录音，按设置窗口勾选的内容（`[语音转写]` / `[语气分析]` / `[录音已保存：路径]`）插入当前窗口；支持自定义热键、麦克风、最长录音与是否自动粘贴
 - **格式支持**：WAV、SILK（QQ/微信语音）内置解码；MP3/OGG/FLAC/M4A/AMR 等音频和 MP4/MOV/MKV/WEBM 等视频容器通过 ffmpeg 解码（视频自动抽音轨）
 - **链接直听**：给一个 URL 就能听——直链自己下载，B站/YouTube/抖音等页面交给 yt-dlp 解析出音频再分析（`/analyze` 传 `url`，MCP 工具传 `url`；各 bot 适配器收到用户链接也会原样转发给服务端，只有平台附件由 bot 自己下载）
 
@@ -38,6 +39,7 @@ ai-hear/
 ├─ scripts/install.mjs      # 一键安装器
 ├─ scripts/autostart.mjs    # Windows 登录自启 8787 / 8790（可选，不改仓库外文件）
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
+├─ voice-input/             # 独立的本机热键语音输入（设置窗口 + 宿主，不绑定 Trae）
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
 ├─ VERSION                  # 仓库版本（0.6.13）
@@ -264,6 +266,30 @@ node integrations/deepseek-harness/speech-setup.mjs --print    # 只打印
 
 每次转写成功后还会自动把录音存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（用 ffmpeg 转码，找不到 ffmpeg 时保留 WAV；取消或转写失败不落盘），按数量与天数清理旧文件（默认保留最近 50 个、超过 30 天删除，`maxFiles` / `maxAgeDays` 可调，设 0 关闭该条规则），返回的草稿末尾会附一行 `[录音已保存：<路径>]`，可以直接让智能体用 `analyze_music` 分析这个文件——对着语音输入唱歌也能拿到音频。Bundle patch 把语音输入上限放宽到 300 秒 / 16MB（默认 120 秒 / 4MB）。注意 DSH 语音输入传给 Provider 的音频固定是 16 kHz 单声道 PCM16 WAV，存成 MP3 只是换容器，不会补回高频与立体声；要完整音质请用普通录音或 bot 语音消息。`save: false` 关闭落盘，`saveDir` 或 `AI_HEAR_VOICE_DIR` 改保存目录。
 
+### 本机语音输入（独立功能，Windows）
+
+`voice-input/` 是一个独立的 Windows 热键语音输入工具，不绑定 Trae：任意窗口按热键录音，结束后做 ASR 转写 + 语气分析 + 保存录音，再把勾选的内容粘贴回当前窗口。双击 `voice-input/voice-input.cmd`（或 `node voice-input/voice-input.mjs gui`）打开设置窗口：
+
+- **热键绑定**：点击「录制热键」按下新组合键（需含 Ctrl / Alt / Shift / Win，Esc 取消），默认 `Ctrl+Alt+Space`；录制时会暂时停掉宿主，保存后按新热键重启，热键冲突或无效时自动回滚到原设置。
+- **插入内容**：分别勾选 `[语音转写]`（ASR 识别出的文字）、`[语气分析]`（语速、停顿、音高起伏、音量变化、重音词）、`[录音已保存：路径]`，按顺序用空行分隔，至少勾选一项。
+- **录音设置**：麦克风、最长录音秒数（默认 300）、是否自动粘贴（不勾选只写入剪贴板）；状态区显示宿主与 ASR 服务状态，可启动/停止、打开录音目录。
+
+命令行等价操作：
+
+```powershell
+node voice-input/voice-input.mjs gui                            # 打开设置窗口
+node voice-input/voice-input.mjs start                          # 后台启动（按配置里的热键/麦克风）
+node voice-input/voice-input.mjs status                         # 查看宿主与 ASR 状态
+node voice-input/voice-input.mjs stop
+node voice-input/voice-input.mjs config                         # 查看配置
+node voice-input/voice-input.mjs apply --set hotkey=Ctrl+Alt+D  # 保存并重启宿主（失败回滚）
+node voice-input/voice-input.mjs process D:\path\voice.mp3      # 单独分析并保存录音（按配置输出）
+```
+
+按一次热键开始录音，再按一次结束：工具用 ffmpeg 录麦克风（默认自动取第一个输入设备），调用 Trae 插件同一套本地分析内核做语气分析（ASR 8790 负责转写与字词时间戳），把录音存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（ffmpeg 转 64k MP3，失败保留 WAV；默认保留最近 50 个、超过 30 天删除，`AI_HEAR_VOICE_DIR` 可改目录）。配置保存在 `<仓库>/.ai-hear/voice-config.json`：`hotkey`、`mic`、`maxSeconds`、`autoPaste`、`includeTranscript`、`includeProsody`、`includeSaved`。旧路径 `trae-plugin/voice/voice-input.mjs` 仍可用，会转发到 `voice-input/voice-input.mjs`。Trae 自带语音输入的默认快捷键在 Windows 上是 `Alt+V`，与默认热键不冲突，也可在 Trae 设置里关闭自带语音转写快捷键。录音里的内容之后可以直接交给 `analyze_prosody`，对着语音输入唱歌时交给 `analyze_music`。
+
+完整的使用步骤、注意事项与常见问题见 [voice-input/使用说明.md](voice-input/使用说明.md)。
+
 ### Trae IDE 插件
 
 `trae-plugin/` 是一个自包含的 Trae MCP 插件：
@@ -289,19 +315,6 @@ node trae-plugin/setup.mjs
 - `music_analyzer_health`：检查 ffmpeg / Node 状态
 
 插件的 MCP `instructions` 与 `skills/ai-hear/SKILL.md` 要求 Trae 里的 AI **只发感觉、不发数据**：不主动输出 JSON、字段名或测量数字，用自然语言分享听到的画面与情绪；只有用户明确追问技术细节时才给少量结论。同时提醒 AI：这不是工作，就是一个享受的过程。
-
-#### Trae 语音输入（替代云端转写）
-
-Trae 自带语音输入走云端 RTC 转写，打包在应用 JS 里，插件层无法接管，也不会把录音落盘。需要「语音输入 → 语气分析 + 本地录音」时，用 `trae-plugin/voice/` 的本机热键工具（Windows）：
-
-```powershell
-node trae-plugin/voice/voice-input.mjs start     # 后台启动，默认热键 Ctrl+Alt+Space
-node trae-plugin/voice/voice-input.mjs status
-node trae-plugin/voice/voice-input.mjs stop
-node trae-plugin/voice/voice-input.mjs process D:\path\voice.mp3   # 单独分析并保存录音
-```
-
-按一次热键开始录音，再按一次结束：工具用 ffmpeg 录麦克风（默认自动取第一个输入设备，`--mic` 或 `AI_HEAR_MIC` 可指定），调用 Trae 插件同一套本地分析内核做语气分析（ASR 8790 只用于词级时间戳与字数，不返回转写全文），把录音存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（ffmpeg 转 64k MP3，失败保留 WAV；默认保留最近 50 个、超过 30 天删除，`AI_HEAR_VOICE_DIR` 可改目录），再把 `[语气分析]` 与 `[录音已保存：<路径>]` 粘贴到当前窗口（Trae 输入框）。`--no-paste` 只放进剪贴板不自动粘贴；`--hotkey` 改热键（也可用 `AI_HEAR_VOICE_HOTKEY`）；`--max-seconds` 改最长录音秒数（默认 300）。Trae 自带语音输入的默认快捷键在 Windows 上是 `Alt+V`，与默认热键不冲突，也可在 Trae 设置里关闭自带语音转写快捷键。录音里的内容之后可以直接交给 `analyze_prosody`，对着语音输入唱歌时交给 `analyze_music`。
 
 ASR 服务启动后，插件会在没有 LRC 时自动识别歌词并逐句对齐；未启动时仍会返回音乐分析，只是没有歌词。
 

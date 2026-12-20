@@ -44,7 +44,7 @@ Analyze **how** a voice recording sounds (prosody), not what it says. Arguments:
 
 Use this for voice recordings, speech, or singing prosody (e.g. a saved recording path from voice input or a `.wav/.mp3/.m4a` file). It returns speech rate, pauses, pitch movement, loudness and emphasized words. If the ASR service is not running, it still returns the non-lexical prosody measurements.
 
-Local voice input recordings are saved under `<repo>/.ai-hear/voice/voice-*.mp3` (the `trae-plugin/voice/` hotkey tool replaces Trae's cloud voice input and inserts `[语气分析]` plus `[录音已保存：<path>]` into the chat input). When a user message contains `[录音已保存：<path>]`, that path is a real local recording you can pass to `analyze_prosody` or, if they were singing or playing music, to `analyze_music`.
+Local voice input recordings are saved under `<repo>/.ai-hear/voice/voice-*.mp3` (the standalone `voice-input/` hotkey tool is not tied to Trae; its settings window chooses whether to insert `[语音转写]`, `[语气分析]` and `[录音已保存：<path>]` into the active window). When a user message contains `[录音已保存：<path>]`, that path is a real local recording you can pass to `analyze_prosody` or, if they were singing or playing music, to `analyze_music`.
 
 ### `music_analyzer_health`
 
