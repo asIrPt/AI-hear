@@ -235,6 +235,193 @@ async function requestChunk(config, lines, context) {
   }
 }
 
+const NON_SPEECH_RE = /[\s\p{P}\p{S}]/u;
+
+function remapSegmentWords(segment, correctedText) {
+  const words = Array.isArray(segment.words) ? segment.words : [];
+  if (!words.length) return words;
+  const originalChars = [];
+  words.forEach((word, wordIndex) => {
+    const chars = Array.from(String(word.word || '')).filter((ch) => !NON_SPEECH_RE.test(ch));
+    if (!chars.length) return;
+    const start = Number(word.start) || 0;
+    const end = Number(word.end) || start;
+    const span = Math.max(0, end - start);
+    chars.forEach((ch, index) => {
+      originalChars.push({
+        ch,
+        start: start + (span * index) / chars.length,
+        end: start + (span * (index + 1)) / chars.length,
+        wordIndex,
+      });
+    });
+  });
+  const correctedChars = Array.from(String(correctedText || '')).filter((ch) => !NON_SPEECH_RE.test(ch));
+  if (!originalChars.length || !correctedChars.length) return words;
+
+  const n = originalChars.length;
+  const m = correctedChars.length;
+  const mapping = new Array(m).fill(null);
+  if (n === m) {
+    for (let i = 0; i < m; i += 1) mapping[i] = originalChars[i];
+  } else {
+    const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = 0; i <= n; i += 1) dp[i][0] = i;
+    for (let j = 0; j <= m; j += 1) dp[0][j] = j;
+    for (let i = 1; i <= n; i += 1) {
+      for (let j = 1; j <= m; j += 1) {
+        const cost = originalChars[i - 1].ch === correctedChars[j - 1] ? 0 : 1;
+        dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      }
+    }
+    let i = n;
+    let j = m;
+    while (i > 0 || j > 0) {
+      if (i > 0 && j > 0) {
+        const cost = originalChars[i - 1].ch === correctedChars[j - 1] ? 0 : 1;
+        if (dp[i][j] === dp[i - 1][j - 1] + cost) {
+          mapping[j - 1] = originalChars[i - 1];
+          i -= 1;
+          j -= 1;
+          continue;
+        }
+      }
+      if (i > 0 && dp[i][j] === dp[i - 1][j] + 1) {
+        i -= 1;
+        continue;
+      }
+      if (j > 0 && dp[i][j] === dp[i][j - 1] + 1) {
+        j -= 1;
+        continue;
+      }
+      break;
+    }
+    for (let k = 0; k < m; k += 1) {
+      if (mapping[k]) continue;
+      let source = null;
+      for (let distance = 1; distance < m; distance += 1) {
+        if (k - distance >= 0 && mapping[k - distance]) {
+          source = mapping[k - distance];
+          break;
+        }
+        if (k + distance < m && mapping[k + distance]) {
+          source = mapping[k + distance];
+          break;
+        }
+      }
+      const fallback = source || originalChars[0];
+      mapping[k] = {
+        ch: correctedChars[k],
+        start: fallback.start,
+        end: fallback.end,
+        wordIndex: fallback.wordIndex,
+      };
+    }
+  }
+
+  const rebuilt = [];
+  let current = null;
+  for (let k = 0; k < m; k += 1) {
+    const item = mapping[k];
+    if (!item) continue;
+    const ch = correctedChars[k];
+    if (!current || current.wordIndex !== item.wordIndex) {
+      if (current) rebuilt.push(current);
+      current = { wordIndex: item.wordIndex, chars: [ch], start: item.start, end: item.end };
+    } else {
+      current.chars.push(ch);
+      current.end = Math.max(current.end, item.end);
+    }
+  }
+  if (current) rebuilt.push(current);
+  return rebuilt
+    .map((group) => {
+      const original = words[group.wordIndex] || {};
+      return {
+        word: group.chars.join(''),
+        start: group.start,
+        end: group.end,
+        confidence: original.confidence ?? 0,
+      };
+    })
+    .filter((word) => word.word);
+}
+
+/** 用纠错后的分段文本替换 ASR 分段，并把词级时间戳映射到新文字上（供重音词重算） */
+export function applyCorrectedSegmentTexts(asr, correctedLines) {
+  if (!asr || !Array.isArray(asr.segments) || !Array.isArray(correctedLines)) return asr;
+  const segments = asr.segments.map((segment, index) => {
+    const text = String(correctedLines[index] ?? segment.text ?? '').trim();
+    return {
+      ...segment,
+      text,
+      words: remapSegmentWords(segment, text),
+    };
+  });
+  return {
+    ...asr,
+    text: segments.map((segment) => String(segment.text || '')).join(''),
+    segments,
+  };
+}
+
+/**
+ * /prosody 的古文纠错入口：classical 为 true 时纠错并替换 ASR 文本与词级文字，
+ * 调用方再用返回的 asr 调用 buildProsody，characters / 语速 / 重音词与顶层 text 都会按纠错后文本重算。
+ */
+export async function correctProsodyAsr(asr, { classical = false, title = '' } = {}) {
+  if (classical !== true) return { asr, correctedText: null, classicalCorrection: null };
+  const segments = Array.isArray(asr && asr.segments) ? asr.segments : [];
+  if (!segments.length) {
+    return {
+      asr,
+      correctedText: null,
+      classicalCorrection: {
+        requested: true,
+        applied: false,
+        provider: null,
+        model: null,
+        changedLines: 0,
+        totalLines: 0,
+        changedChars: null,
+        originalChars: null,
+        changedRatio: null,
+        reason: '没有 ASR 分段可纠错',
+        error: null,
+      },
+    };
+  }
+  const correction = await correctClassicalLines(
+    segments.map((segment) => String(segment.text || '').trim()),
+    { title },
+  );
+  const classicalCorrection = {
+    requested: true,
+    applied: correction.applied === true,
+    provider: correction.provider || null,
+    model: correction.model || null,
+    changedLines: correction.changedLines ?? null,
+    totalLines: segments.length,
+    changedChars: correction.changedChars ?? null,
+    originalChars: correction.originalChars ?? null,
+    changedRatio: correction.changedRatio ?? null,
+    reason: correction.reason || null,
+    error: correction.error || null,
+  };
+  if (
+    correction.applied === true &&
+    Array.isArray(correction.lines) &&
+    correction.lines.length === segments.length
+  ) {
+    return {
+      asr: applyCorrectedSegmentTexts(asr, correction.lines),
+      correctedText: correction.lines.join(''),
+      classicalCorrection,
+    };
+  }
+  return { asr, correctedText: null, classicalCorrection };
+}
+
 /**
  * 对 ASR 文本行做古文纠错。
  * @param {string[]} lines ASR 分段文本

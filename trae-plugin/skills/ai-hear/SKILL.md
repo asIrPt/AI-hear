@@ -42,6 +42,8 @@ Analyze **how** a voice recording sounds (prosody), not what it says. Arguments:
 - `file_path` (required): absolute path to the voice audio file.
 - `asr` (optional, default `true`): run speech recognition only for word timestamps and character count (for speech rate / emphasis); the transcript itself is not returned.
 - `asr_url` (optional): ASR service endpoint, default `http://127.0.0.1:8790/transcribe`.
+- `classical` (optional, default `false`): when `true`, ask a configured OpenAI-compatible LLM to conservatively correct classical-Chinese homophone errors in the ASR segments; on success `prosody.text`, character count, speech rate and emphasized words are recomputed from the corrected text, and `correctedText` / `classicalCorrection` are returned (skipped automatically when no LLM is configured).
+- `title` (optional): work title (e.g. 「岳阳楼记」) passed to the LLM as context when `classical` is `true`.
 
 Use this for voice recordings, speech, or singing prosody (e.g. a saved recording path from voice input or a `.wav/.mp3/.m4a` file). It returns speech rate, pauses, pitch movement, loudness and emphasized words. If the ASR service is not running, it still returns the non-lexical prosody measurements.
 

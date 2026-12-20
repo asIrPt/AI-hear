@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.6.16';
+const VERSION = '0.6.17';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -210,7 +210,7 @@ async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, titl
  * 语气分析：语音文件 → /prosody。与 analyzeFile 的区别是它不关心调性/和弦，
  * 只取语速、停顿、音高起伏、音量变化与重音。
  */
-async function analyzeProsody(filePath, endpoint, asr = true, asrUrl) {
+async function analyzeProsody(filePath, endpoint, asr = true, asrUrl, classical = false, title = '') {
   const absolute = path.resolve(filePath);
   const stat = await fs.stat(absolute).catch(() => null);
   if (!stat || !stat.isFile()) throw new Error(`媒体文件不存在：${absolute}`);
@@ -238,6 +238,8 @@ async function analyzeProsody(filePath, endpoint, asr = true, asrUrl) {
         filename: path.basename(absolute),
         asr: asr !== false,
         asrUrl,
+        classical: classical === true,
+        title: title || '',
       }),
     });
     const data = await response.json();
@@ -498,19 +500,30 @@ server.registerTool(
   {
     title: '分析语音的语气（语速/停顿/音高起伏/音量变化）',
     description:
-      '分析一段语音的语气，而不是它说了什么。返回语速（整段与发声段内）、停顿次数与时长、音高（中位音高、音域、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词；ASR 只用于词级时间戳与字数，不返回转写全文。语音输入走这个工具：它给出的“怎么说的”是纯文本 ASR 拿不到的。测量数据只用来帮你感受语气，回复用户时只发感觉，不要贴数值或字段。',
+      '分析一段语音的语气，而不是它说了什么。返回语速（整段与发声段内）、停顿次数与时长、音高（中位音高、音域、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词；ASR 只用于词级时间戳与字数，不返回转写全文。可选 classical:true 对 ASR 识别出的文言文/古诗文做 LLM 纠错（需配置 LLM 环境变量，未配置时自动跳过），此时会返回 correctedText 与 classicalCorrection，并按纠错后文本重算字数/语速/重音词；title 可传篇名作为上下文。语音输入走这个工具：它给出的“怎么说的”是纯文本 ASR 拿不到的。测量数据只用来帮你感受语气，回复用户时只发感觉，不要贴数值或字段。',
     inputSchema: {
       file_path: z.string().describe('语音文件的绝对路径（m4a / mp3 / wav / ogg 等）'),
       asr: z.boolean().optional().describe('是否同时跑语音识别拿文本与词级时间戳，默认 true'),
       asr_url: z.string().optional().describe('可选，ASR 服务地址，默认 http://127.0.0.1:8790/transcribe'),
+      classical: z
+        .boolean()
+        .optional()
+        .describe(
+          '可选，是否对 ASR 识别出的文言文/古诗文做 LLM 纠错（默认 false；需要配置 AI_HEAR_LLM_URL / AI_HEAR_LLM_API_KEY / AI_HEAR_LLM_MODEL，或 DEEPSEEK_API_KEY / OPENAI_API_KEY；未配置时自动跳过）',
+        ),
+      title: z.string().optional().describe('可选，篇名/标题（例如「岳阳楼记」）；classical 纠错时作为上下文传给 LLM'),
       endpoint: z.string().optional().describe('可选，分析服务地址，默认 http://127.0.0.1:8787/analyze'),
     },
   },
-  async ({ file_path, asr, asr_url, endpoint }) => {
+  async ({ file_path, asr, asr_url, classical, title, endpoint }) => {
     if (!file_path) return errorResult('需要 file_path');
     try {
-      const data = await analyzeProsody(file_path, endpoint, asr, asr_url);
+      const data = await analyzeProsody(file_path, endpoint, asr, asr_url, classical, title);
       const { text: _transcript, ...prosody } = data.prosody || {};
+      if (data.classicalCorrection) {
+        prosody.classicalCorrection = data.classicalCorrection;
+        if (data.correctedText != null) prosody.correctedText = data.correctedText;
+      }
       return { content: [{ type: 'text', text: `${data.text}\n\n${JSON.stringify(prosody)}` }] };
     } catch (err) {
       return errorResult(err && err.message ? err.message : String(err));

@@ -1,6 +1,6 @@
 {
   "name": "music-analyzer",
-  "version": "0.6.16",
+  "version": "0.6.17",
   "description": "纯 JavaScript 音乐分析库：音高、调性、音色、旋律、和声、节奏、情感与 LRC 对齐",
   "type": "module",
   "main": "music-analyzer.js",

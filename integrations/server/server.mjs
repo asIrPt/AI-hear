@@ -49,11 +49,11 @@ import {
 } from './analyze-core.mjs';
 import { fetchMedia } from './download.mjs';
 import { buildProsody } from './prosody-core.mjs';
-import { correctClassicalLines } from './classical-correct.mjs';
+import { correctProsodyAsr } from './classical-correct.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.6.16';
+const VERSION = '0.6.17';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 /** /compare 要同时收两个文件（base64 后约 1.4 倍），单独放宽请求体上限 */
@@ -202,61 +202,19 @@ const server = http.createServer(async (req, res) => {
           octaveFold: true,
         },
       });
-      const { text, prosody } = buildProsody(analysis, asr);
       const title = typeof payload.title === 'string' ? payload.title.trim() : '';
-      let correctedText = null;
-      let classicalCorrection = null;
-      if (payload.classical === true) {
-        const segments = Array.isArray(asr && asr.segments) ? asr.segments : [];
-        if (!segments.length) {
-          classicalCorrection = {
-            requested: true,
-            applied: false,
-            provider: null,
-            model: null,
-            changedLines: 0,
-            totalLines: 0,
-            changedChars: null,
-            originalChars: null,
-            changedRatio: null,
-            reason: '没有 ASR 分段可纠错',
-            error: null,
-          };
-        } else {
-          const correction = await correctClassicalLines(
-            segments.map((segment) => String(segment.text || '').trim()),
-            { title },
-          );
-          classicalCorrection = {
-            requested: true,
-            applied: correction.applied === true,
-            provider: correction.provider || null,
-            model: correction.model || null,
-            changedLines: correction.changedLines ?? null,
-            totalLines: segments.length,
-            changedChars: correction.changedChars ?? null,
-            originalChars: correction.originalChars ?? null,
-            changedRatio: correction.changedRatio ?? null,
-            reason: correction.reason || null,
-            error: correction.error || null,
-          };
-          if (
-            correction.applied === true &&
-            Array.isArray(correction.lines) &&
-            correction.lines.length === segments.length
-          ) {
-            correctedText = correction.lines.join('');
-            prosody.text = correctedText;
-          }
-        }
-      }
+      const correction = await correctProsodyAsr(asr, {
+        classical: payload.classical === true,
+        title,
+      });
+      const { text, prosody } = buildProsody(analysis, correction.asr);
       return send(res, 200, {
         ok: true,
         version: VERSION,
         text,
         prosody,
-        correctedText,
-        classicalCorrection,
+        correctedText: correction.correctedText,
+        classicalCorrection: correction.classicalCorrection,
         asr: asr
           ? { language: asr.language || null, text: asr.text || '', error: asr.error || null }
           : null,

@@ -4,7 +4,7 @@
  */
 import { analyzeMusic, analyzeProsody, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.6.16';
+const VERSION = '0.6.17';
 
 const TOOLS = [
   {
@@ -69,7 +69,7 @@ const TOOLS = [
   {
     name: 'analyze_prosody',
     description:
-      '分析一段语音的语气（语速、停顿、音高起伏、音量变化、重音词），不是转写它说了什么。ASR 只用于词级时间戳与字数，不返回转写全文。测量数据只用来帮你感受语气，回复用户时只发感觉，不要贴数值或字段。',
+      '分析一段语音的语气（语速、停顿、音高起伏、音量变化、重音词），不是转写它说了什么。ASR 只用于词级时间戳与字数，不返回转写全文。可选 classical:true 对 ASR 识别出的文言文/古诗文做 LLM 纠错（需配置 LLM 环境变量，未配置时自动跳过），此时会返回 correctedText 与 classicalCorrection，并按纠错后文本重算字数/语速/重音词；title 可传篇名作为上下文。测量数据只用来帮你感受语气，回复用户时只发感觉，不要贴数值或字段。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -88,6 +88,15 @@ const TOOLS = [
         language: {
           type: 'string',
           description: '可选，ASR 语言提示（zh / en 等），默认自动检测',
+        },
+        classical: {
+          type: 'boolean',
+          description:
+            '可选，是否对 ASR 识别出的文言文/古诗文做 LLM 纠错（默认 false；需要配置 AI_HEAR_LLM_URL / AI_HEAR_LLM_API_KEY / AI_HEAR_LLM_MODEL，或 DEEPSEEK_API_KEY / OPENAI_API_KEY；未配置时自动跳过）',
+        },
+        title: {
+          type: 'string',
+          description: '可选，篇名/标题（例如「岳阳楼记」）；classical 纠错时作为上下文传给 LLM',
         },
       },
       required: ['file_path'],
@@ -123,8 +132,19 @@ async function callTool(name, args) {
   }
   if (name === 'analyze_prosody') {
     try {
-      const data = await analyzeProsody(args && args.file_path, args && args.asr, args && args.asr_url, args && args.language);
+      const data = await analyzeProsody(
+        args && args.file_path,
+        args && args.asr,
+        args && args.asr_url,
+        args && args.language,
+        args && args.classical,
+        args && args.title,
+      );
       const { text: _transcript, ...prosody } = data.prosody || {};
+      if (data.classicalCorrection) {
+        prosody.classicalCorrection = data.classicalCorrection;
+        if (data.correctedText != null) prosody.correctedText = data.correctedText;
+      }
       return textResult(`${data.text}\n\n${JSON.stringify(prosody)}`);
     } catch (err) {
       return errorResult(`分析失败：${err && err.message ? err.message : err}`);

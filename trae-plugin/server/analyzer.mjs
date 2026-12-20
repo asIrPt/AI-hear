@@ -6,8 +6,9 @@ import path from 'node:path';
 import { analyzeBuffer, buildSummary, buildCompactSummary, hasFfmpeg } from './analyze-core.mjs';
 import { buildProsody } from './prosody-core.mjs';
 import { fetchMedia } from './download.mjs';
+import { correctProsodyAsr } from './classical-correct.mjs';
 
-const VERSION = '0.6.16';
+const VERSION = '0.6.17';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
 
 export async function analyzeMusic(
@@ -73,7 +74,7 @@ export async function analyzeMusic(
   return source ? { ...summary, source } : summary;
 }
 
-export async function analyzeProsody(filePath, asr = true, asrUrl, language = '') {
+export async function analyzeProsody(filePath, asr = true, asrUrl, language = '', classical = false, title = '') {
   if (!filePath || typeof filePath !== 'string') throw new Error('缺少 file_path');
   const absolute = path.resolve(filePath);
   const stat = await fs.stat(absolute).catch(() => null);
@@ -93,8 +94,15 @@ export async function analyzeProsody(filePath, asr = true, asrUrl, language = ''
     vocal: false,
     options: { frameSize: 4096, hopSize: 1024, minFrequency: 65, maxFrequency: 600, octaveFold: true },
   });
-  const { text, prosody } = buildProsody(analysis, asrResult);
-  return { text, prosody, asr: asrResult || null };
+  const correction = await correctProsodyAsr(asrResult, { classical: classical === true, title });
+  const { text, prosody } = buildProsody(analysis, correction.asr);
+  return {
+    text,
+    prosody,
+    asr: asrResult || null,
+    correctedText: correction.correctedText,
+    classicalCorrection: correction.classicalCorrection,
+  };
 }
 
 export async function healthInfo() {
