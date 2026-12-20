@@ -286,7 +286,7 @@ node voice-input/voice-input.mjs apply --set hotkey=Ctrl+Alt+D  # 保存并重�
 node voice-input/voice-input.mjs process D:\path\voice.mp3      # 单独分析并保存录音（按配置输出）
 ```
 
-按一次热键开始录音，再按一次结束：工具用 ffmpeg 录麦克风（默认自动取第一个输入设备），调用 Trae 插件同一套本地分析内核做语气分析（ASR 8790 负责转写与字词时间戳），把录音存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（ffmpeg 转 64k MP3，失败保留 WAV；默认保留最近 50 个、超过 30 天删除，`AI_HEAR_VOICE_DIR` 可改目录）。配置保存在 `<仓库>/.ai-hear/voice-config.json`：`hotkey`、`mic`、`maxSeconds`、`autoPaste`、`includeTranscript`、`includeProsody`、`includeSaved`。旧路径 `trae-plugin/voice/voice-input.mjs` 仍可用，会转发到 `voice-input/voice-input.mjs`。Trae 自带语音输入的默认快捷键在 Windows 上是 `Alt+V`，与默认热键不冲突，也可在 Trae 设置里关闭自带语音转写快捷键。录音里的内容之后可以直接交给 `analyze_prosody`，对着语音输入唱歌时交给 `analyze_music`。
+按一次热键开始录音，再按一次结束：工具用 ffmpeg 录麦克风（默认自动取第一个输入设备），调用 Trae 插件同一套本地分析内核做语气分析（ASR 8790 负责转写与字词时间戳），把录音存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（ffmpeg 转 64k MP3，失败保留 WAV；默认保留最近 50 个、超过 30 天删除，`AI_HEAR_VOICE_DIR` 可改目录）。开始录音的提示音在 ffmpeg 真正开始采集后才响（约 0.8 秒，dshow 打开设备的前 0.4 秒是静音），听到提示音再开口可避免短录音丢掉开头；短于约 0.25 秒的误触会被忽略。配置保存在 `<仓库>/.ai-hear/voice-config.json`：`hotkey`、`mic`、`maxSeconds`、`autoPaste`、`includeTranscript`、`includeProsody`、`includeSaved`。旧路径 `trae-plugin/voice/voice-input.mjs` 仍可用，会转发到 `voice-input/voice-input.mjs`。Trae 自带语音输入的默认快捷键在 Windows 上是 `Alt+V`，与默认热键不冲突，也可在 Trae 设置里关闭自带语音转写快捷键。录音里的内容之后可以直接交给 `analyze_prosody`，对着语音输入唱歌时交给 `analyze_music`。
 
 完整的使用步骤、注意事项与常见问题见 [voice-input/使用说明.md](voice-input/使用说明.md)。
 
@@ -605,6 +605,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 - **音高**：只统计清晰度 ≥0.6 的帧，并剔除离中位数超过一个八度的离群帧（语音上自相关偶发跳高八度）；音域取 5–95 分位，句尾看时间上的最后 0.4 秒，不是“最高的那几个音”。
 - **重音**：按 ASR 词级时间戳逐词比基线，音高高出 2 半音或响度高出 4 dB 以上算加重。
 - **不报调性、和弦与情感标签**：那些是音乐构念，套在朗读上没有意义。
+- **短语音**：语音输入（`speech: true`）遇到 Whisper 常见的字幕套话/提示词泄漏（如「字幕志愿者」「请用简体中文字幕」）会自动改用无提示词重试；重试仍命中，或整段平均置信度低于 0.30 时返回空文本，前端显示「未识别到语音内容」，避免把乱码插进输入框。极短、很轻或只有半句话的音频仍可能识别失败，建议至少说 1 秒以上。
 - 时长低于约 10 秒时 `loudness.trend`（渐强/渐弱）不可靠，它是对整段做线性回归。
 
 ### Node 调用示例

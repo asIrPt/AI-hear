@@ -193,7 +193,10 @@ function Start-Recording {
     Show-Tip ("Failed to start ffmpeg: " + $_.Exception.Message)
     return
   }
-  Play-Cue "start"
+  # ffmpeg dshow needs about 0.4s to open the device and the first frames are
+  # digital silence. Do not beep before capture is actually running, otherwise
+  # the user starts speaking into the lost window and short clips lose their
+  # first word (Whisper then hallucinates on the remaining noise).
   Start-Sleep -Milliseconds 800
   if ($p.HasExited) {
     $err = ""
@@ -209,6 +212,7 @@ function Start-Recording {
   $script:RecordProc = $p
   $script:TempWav = $wav
   $script:State = "RECORDING"
+  Play-Cue "start"
   Write-Log "recording started (mic=$($script:MicName))"
   try { $script:Notify.Text = "ai-hear voice: recording ($Hotkey)" } catch {}
   Show-Tip ("Recording... press $Hotkey again to stop")
@@ -259,18 +263,26 @@ function Stop-Recording {
   try { $p.Dispose() } catch {}
 
   $hasAudio = $false
+  $bytes = 0
   if ($wav -and (Test-Path -LiteralPath $wav)) {
     try {
       $bytes = (Get-Item -LiteralPath $wav).Length
-      if ($bytes -gt 2000) {
+      # 8000 bytes ~= 0.25 sec at 16 kHz mono 16-bit; shorter taps are almost
+      # always accidental and Whisper hallucinates on them.
+      if ($bytes -gt 8000) {
         $hasAudio = $true
         Write-Log ("recorded " + [Math]::Round($bytes / 32000, 1) + " sec")
       }
     } catch {}
   }
   if (-not $hasAudio) {
-    Write-Log "recording stopped: no audio captured"
-    Show-Tip "No audio recorded"
+    if ($bytes -gt 44) {
+      Write-Log ("recording stopped: too short (" + [Math]::Round($bytes / 32000, 2) + " sec)")
+      Show-Tip "Recording too short, please try again"
+    } else {
+      Write-Log "recording stopped: no audio captured"
+      Show-Tip "No audio recorded"
+    }
     if ($wav) { try { Remove-Item -Force -LiteralPath $wav -ErrorAction SilentlyContinue } catch {} }
     Set-Idle
     return

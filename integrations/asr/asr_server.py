@@ -58,6 +58,20 @@ WHISPER_BOILERPLATE = (
     "谢谢观看",
     "请不吝点赞",
 )
+# 短语音（speech:true）在弱音/噪声上容易复读训练集里的字幕套话，或把提示词原样吐出来。
+# 命中这些短语时改用无提示词重试；重试仍命中就丢弃，避免把垃圾文字插进输入框。
+WHISPER_SPEECH_HALLUCINATION_HINTS = (
+    "字幕志愿者",
+    "字幕提供",
+    "请不吝点赞",
+    "订阅 转发",
+    "打赏支持",
+    "明镜与点点",
+    "优优独播剧场",
+    "yoyo television",
+    "请用简体中文字幕",
+    "中文字幕翻译",
+)
 WHISPER_CONDITION = (os.environ.get("WHISPER_CONDITION") or "1").strip().lower() not in (
     "0",
     "false",
@@ -488,55 +502,73 @@ def transcribe_whisper_file(path, work_dir, language=None, skip_demucs=False):
         initial_prompt = speech_prompt or None
     else:
         initial_prompt = WHISPER_PROMPT or None
-    segments_iter, info = model.transcribe(
-        audio_path,
-        language=language_arg,
-        word_timestamps=True,
-        # 有干净人声时才用 VAD；没有分离成功时，VAD 容易把歌声当噪声整段丢掉
-        vad_filter=bool(vocal_path),
-        # 唱歌有长音和弱起，放宽阈值并缩短静音判断，避免整句被跳过
-        vad_parameters={
-            "threshold": 0.3,
-            "min_speech_duration_ms": 100,
-            "min_silence_duration_ms": 200,
-            "speech_pad_ms": 200,
-        },
-        beam_size=5,
-        condition_on_previous_text=WHISPER_CONDITION,
-        initial_prompt=initial_prompt,
-    )
-
-    segments = []
-    for seg in segments_iter:
-        text = (seg.text or "").strip()
-        if not text:
-            continue
-        # Whisper 在静音/弱唱段容易输出固定套话，直接丢掉
-        lowered = text.lower()
-        if any(pattern in lowered for pattern in WHISPER_BOILERPLATE):
-            continue
-        words = []
-        for word in seg.words or []:
-            words.append(
+    def run_pass(prompt):
+        segments_iter, pass_info = model.transcribe(
+            audio_path,
+            language=language_arg,
+            word_timestamps=True,
+            # 有干净人声时才用 VAD；没有分离成功时，VAD 容易把歌声当噪声整段丢掉
+            vad_filter=bool(vocal_path),
+            # 唱歌有长音和弱起，放宽阈值并缩短静音判断，避免整句被跳过
+            vad_parameters={
+                "threshold": 0.3,
+                "min_speech_duration_ms": 100,
+                "min_silence_duration_ms": 200,
+                "speech_pad_ms": 200,
+            },
+            beam_size=5,
+            condition_on_previous_text=WHISPER_CONDITION,
+            initial_prompt=prompt,
+        )
+        collected = []
+        for seg in segments_iter:
+            text = (seg.text or "").strip()
+            if not text:
+                continue
+            # Whisper 在静音/弱唱段容易输出固定套话，直接丢掉
+            lowered = text.lower()
+            if any(pattern in lowered for pattern in WHISPER_BOILERPLATE):
+                continue
+            words = []
+            for word in seg.words or []:
+                words.append(
+                    {
+                        "word": word.word.strip(),
+                        "start": round(float(word.start), 3),
+                        "end": round(float(word.end), 3),
+                        "confidence": round(float(word.probability), 3),
+                    }
+                )
+            confidence = round(sum(w["confidence"] for w in words) / len(words), 3) if words else 0
+            collected.append(
                 {
-                    "word": word.word.strip(),
-                    "start": round(float(word.start), 3),
-                    "end": round(float(word.end), 3),
-                    "confidence": round(float(word.probability), 3),
+                    "start": round(float(seg.start), 3),
+                    "end": round(float(seg.end), 3),
+                    "text": text,
+                    "confidence": confidence,
+                    "words": words,
                 }
             )
-        confidence = round(sum(w["confidence"] for w in words) / len(words), 3) if words else 0
-        segments.append(
-            {
-                "start": round(float(seg.start), 3),
-                "end": round(float(seg.end), 3),
-                "text": text,
-                "confidence": confidence,
-                "words": words,
-            }
-        )
+        collected.sort(key=lambda item: item["start"])
+        return collected, pass_info
 
-    segments.sort(key=lambda item: item["start"])
+    segments, info = run_pass(initial_prompt)
+    if skip_demucs:
+        def has_hallucination(items):
+            joined = "".join(item["text"] for item in items).lower()
+            return any(hint in joined for hint in WHISPER_SPEECH_HALLUCINATION_HINTS)
+
+        if has_hallucination(segments):
+            retry_segments, retry_info = run_pass(None)
+            if retry_segments and not has_hallucination(retry_segments):
+                segments, info = retry_segments, retry_info
+            else:
+                segments, info = [], retry_info
+        if segments:
+            average_confidence = sum(item["confidence"] for item in segments) / len(segments)
+            # 置信度极低多半是噪声上硬猜出来的；宁可返回空文本也不插入乱码
+            if average_confidence < 0.30:
+                segments = []
     text = "".join(segment["text"] for segment in segments)
     duration = segments[-1]["end"] if segments else 0
     detected_language = getattr(info, "language", None)

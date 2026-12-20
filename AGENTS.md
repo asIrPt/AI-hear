@@ -144,7 +144,7 @@ node voice-input/voice-input.mjs process <音频文件>         # 单独分析�
 
 设置窗口里可以录制新热键（需含 Ctrl / Alt / Shift / Win，Esc 取消，默认 `Ctrl+Alt+Space`）、勾选插入内容（`[语音转写]` / `[语气分析]` / `[录音已保存：路径]`，至少一项）、选麦克风、最长录音秒数（默认 300）与是否自动粘贴；状态区可启动/停止宿主并打开录音目录。配置保存在 `<仓库>/.ai-hear/voice-config.json`（`hotkey` / `mic` / `maxSeconds` / `autoPaste` / `includeTranscript` / `includeProsody` / `includeSaved`），也可用 `config --set key=value` 查看修改，或 `apply --set key=value` 保存并重启宿主（失败自动回滚）。录制热键时设置窗口会暂时停掉宿主，避免旧热键触发录音。
 
-按一次热键开始录音，再按一次结束：用 ffmpeg 录麦克风（默认自动选第一个输入设备），调用 Trae 插件同一套本地分析内核做语气分析（ASR 8790 负责转写与字词时间戳），录音存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（ffmpeg 转 64k MP3，失败保留 WAV；默认保留 50 个 / 30 天，`AI_HEAR_VOICE_DIR` 可改目录）。旧路径 `trae-plugin/voice/voice-input.mjs` 仍可用，会转发到 `voice-input/voice-input.mjs`。Trae 自带语音输入的默认快捷键在 Windows 上是 `Alt+V`，与默认热键不冲突，也可在 Trae 设置里关闭自带语音转写快捷键。完整使用说明与注意事项见 `voice-input/使用说明.md`。
+按一次热键开始录音，再按一次结束：用 ffmpeg 录麦克风（默认自动选第一个输入设备），调用 Trae 插件同一套本地分析内核做语气分析（ASR 8790 负责转写与字词时间戳），录音存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（ffmpeg 转 64k MP3，失败保留 WAV；默认保留 50 个 / 30 天，`AI_HEAR_VOICE_DIR` 可改目录）。开始提示音在 ffmpeg 真正开始采集后才响（约 0.8 秒；dshow 打开设备的前 0.4 秒是静音），听到提示音再开口可避免短录音丢开头；短于约 0.25 秒的误触会被忽略。短语音识别遇到字幕套话/提示词泄漏会无提示词重试，仍不可靠或平均置信度低于 0.30 时返回空文本（前端显示「未识别到语音内容」）。旧路径 `trae-plugin/voice/voice-input.mjs` 仍可用，会转发到 `voice-input/voice-input.mjs`。Trae 自带语音输入的默认快捷键在 Windows 上是 `Alt+V`，与默认热键不冲突，也可在 Trae 设置里关闭自带语音转写快捷键。完整使用说明与注意事项见 `voice-input/使用说明.md`。
 
 如果 `.trae/mcp.json` 是只读的，把生成的配置交给用户，让其在 Trae 的 MCP 设置中手动添加：
 
