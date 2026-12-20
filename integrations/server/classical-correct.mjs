@@ -3,6 +3,8 @@
  *
  * 只纠正同音字、形近字、生僻字、人名地名与篇名，不改写、不补写、不翻译；
  * 未配置 LLM 或请求失败时返回未应用，不影响正常分析结果。
+ * 护栏：改动字数占原文超过 45%，或任意一行去标点后的长度变化超过 max(2, 30%)，
+ * 视为 LLM 改偏，返回 applied: false 并退回原文。
  *
  * 环境变量：
  *   AI_HEAR_LLM_URL / CLASSICAL_CORRECT_URL   OpenAI 兼容地址（完整 /chat/completions 或 base URL）
@@ -15,6 +17,10 @@
 const DEFAULT_TIMEOUT_MS = 30000;
 const MAX_LINES_PER_CHUNK = 40;
 const MAX_CHARS_PER_CHUNK = 4000;
+// 纠错结果护栏：改动字数占比过高，或某一行长度变化过大，就判定 LLM 改偏了，退回原文
+const MAX_CHANGED_CHAR_RATIO = 0.45;
+const MAX_LINE_LENGTH_CHANGE_RATIO = 0.3;
+const MIN_LINE_LENGTH_TOLERANCE = 2;
 
 const SYSTEM_PROMPT = `你是古诗文/文言文转写校对助手。用户给的是语音识别（ASR）得到的文本，可能存在同音字、形近字、生僻字、人名地名和篇名的错字。
 要求：
@@ -128,6 +134,59 @@ function parseNumberedLines(content, expectedCount) {
   return null;
 }
 
+function stripForCompare(text) {
+  return String(text || '').replace(/[\s\p{P}\p{S}]/gu, '');
+}
+
+function editDistance(a, b) {
+  const n = a.length;
+  const m = b.length;
+  if (!n) return m;
+  if (!m) return n;
+  let previous = Array.from({ length: m + 1 }, (_, index) => index);
+  for (let i = 1; i <= n; i += 1) {
+    const current = [i];
+    const ai = a[i - 1];
+    for (let j = 1; j <= m; j += 1) {
+      const cost = ai === b[j - 1] ? 0 : 1;
+      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost);
+    }
+    previous = current;
+  }
+  return previous[m];
+}
+
+function evaluateCorrection(input, corrected) {
+  const originalLines = input.map(stripForCompare);
+  const correctedLines = corrected.map(stripForCompare);
+  const originalText = originalLines.join('');
+  const correctedText = correctedLines.join('');
+  const originalChars = originalText.length;
+  const changedChars = editDistance(originalText, correctedText);
+  const changedRatio = originalChars > 0
+    ? changedChars / Math.max(originalChars, correctedText.length)
+    : correctedText.length > 0
+      ? 1
+      : 0;
+  let badLine = -1;
+  let badLineChange = 0;
+  let badLineOriginalLength = 0;
+  let badLineAllowed = 0;
+  for (let index = 0; index < originalLines.length; index += 1) {
+    const originalLength = originalLines[index].length;
+    const diff = Math.abs(correctedLines[index].length - originalLength);
+    const allowed = Math.max(MIN_LINE_LENGTH_TOLERANCE, Math.ceil(originalLength * MAX_LINE_LENGTH_CHANGE_RATIO));
+    if (diff > allowed) {
+      badLine = index;
+      badLineChange = diff;
+      badLineOriginalLength = originalLength;
+      badLineAllowed = allowed;
+      break;
+    }
+  }
+  return { changedChars, originalChars, changedRatio, badLine, badLineChange, badLineOriginalLength, badLineAllowed };
+}
+
 async function requestChunk(config, lines, context) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.timeoutMs);
@@ -208,6 +267,36 @@ export async function correctClassicalLines(lines, context = {}) {
     for (let i = 0; i < input.length; i++) {
       if ((corrected[i] || '') !== input[i]) changedLines += 1;
     }
+    const metrics = evaluateCorrection(input, corrected);
+    const ratio = Number(metrics.changedRatio.toFixed(3));
+    if (metrics.badLine >= 0) {
+      return {
+        applied: false,
+        lines: input,
+        changedLines: 0,
+        totalLines: input.length,
+        model: config.model,
+        provider: config.provider,
+        changedChars: metrics.changedChars,
+        originalChars: metrics.originalChars,
+        changedRatio: ratio,
+        reason: `LLM 改动过大：第 ${metrics.badLine + 1} 行长度变化 ${metrics.badLineChange} 字（原文 ${metrics.badLineOriginalLength} 字，允许最多 ${metrics.badLineAllowed} 字），已退回原文`,
+      };
+    }
+    if (metrics.changedRatio > MAX_CHANGED_CHAR_RATIO) {
+      return {
+        applied: false,
+        lines: input,
+        changedLines: 0,
+        totalLines: input.length,
+        model: config.model,
+        provider: config.provider,
+        changedChars: metrics.changedChars,
+        originalChars: metrics.originalChars,
+        changedRatio: ratio,
+        reason: `LLM 改动过大：改动 ${metrics.changedChars}/${metrics.originalChars} 字（${Math.round(metrics.changedRatio * 100)}%），超过 ${Math.round(MAX_CHANGED_CHAR_RATIO * 100)}% 阈值，已退回原文`,
+      };
+    }
     return {
       applied: true,
       lines: corrected,
@@ -215,6 +304,9 @@ export async function correctClassicalLines(lines, context = {}) {
       totalLines: input.length,
       model: config.model,
       provider: config.provider,
+      changedChars: metrics.changedChars,
+      originalChars: metrics.originalChars,
+      changedRatio: ratio,
     };
   } catch (err) {
     return {
