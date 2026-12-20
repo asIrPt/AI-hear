@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.6.14**
+> 当前版本：**0.6.15**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -23,6 +23,7 @@
 - **极短素材**：时长不足 8 秒（4 小节 4/4 拍 @ 120 BPM，约一个乐句）时，结果里多一个 `shortClip` 字段与一句说明——调性靠和弦统计、情绪靠音色与节奏统计，短于一个乐句这些量都还在但没有统计意义，只标注、不屏蔽
 - **歌词对齐**：解析 LRC，逐句对齐旋律、和弦、响度
 - **语气分析**：`POST /prosody`（MCP 工具 `analyze_prosody`）把测量换成语音口径——语速（整段与发声段内分开给）、停顿次数与时长、音高起伏（中位音高 / 音域 / 波动 / 轮廓 / 句尾）、音量变化与重音词。给语音输入用：ASR 只告诉你「说了什么」，它额外告诉你「怎么说的」。这一路不报调性、和弦与情感标签——那些是音乐构念，套在朗读上没有意义
+- **古文纠错（可选）**：`classical: true` 时，把 ASR 识别出的文言文/古诗文交给 OpenAI 兼容 LLM 做保守校对（只改同音字、形近字、生僻字与篇名/人名，不改写不补写）；LLM 未配置或失败时自动跳过，不影响正常分析。结果里 `lyrics.classicalCorrected`、`asr.correctedText` 与 `asr.classicalCorrection` 标出是否应用及改了几行
 - **本机语音输入**：`voice-input/` 是独立的 Windows 热键语音输入工具（不绑定 Trae）——全局热键录音，结束后做 ASR 转写 + 语气分析 + 保存录音，按设置窗口勾选的内容（`[语音转写]` / `[语气分析]` / `[录音已保存：路径]`）插入当前窗口；支持自定义热键、麦克风、最长录音与是否自动粘贴
 - **格式支持**：WAV、SILK（QQ/微信语音）内置解码；MP3/OGG/FLAC/M4A/AMR 等音频和 MP4/MOV/MKV/WEBM 等视频容器通过 ffmpeg 解码（视频自动抽音轨）
 - **链接直听**：给一个 URL 就能听——直链自己下载，B站/YouTube/抖音等页面交给 yt-dlp 解析出音频再分析（`/analyze` 传 `url`，MCP 工具传 `url`；各 bot 适配器收到用户链接也会原样转发给服务端，只有平台附件由 bot 自己下载）
@@ -42,7 +43,7 @@ ai-hear/
 ├─ voice-input/             # 独立的本机热键语音输入（设置窗口 + 宿主，不绑定 Trae）
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.6.14）
+├─ VERSION                  # 仓库版本（0.6.15）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -151,6 +152,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 | `WHISPER_PROMPT` | 歌词转写提示词；默认按歌词场景提示 |
 | `WHISPER_SPEECH_PROMPT` | 语音输入（`speech: true`）的提示词；默认中文用「以下是普通话的句子，请用简体中文转写。」，设为空字符串则不用提示。英文歌词提示会把中文语音带成英文译文，所以语音输入不复用 `WHISPER_PROMPT` |
 | `WHISPER_CONDITION` | `0` 关闭上下文条件，默认开启 |
+| `AI_HEAR_LLM_URL` / `AI_HEAR_LLM_API_KEY` / `AI_HEAR_LLM_MODEL` | 可选古文纠错（`classical: true`）用的 OpenAI 兼容 LLM；不配 `AI_HEAR_LLM_URL` 时，有 `DEEPSEEK_API_KEY` 默认用 DeepSeek，有 `OPENAI_API_KEY` 默认用 OpenAI；未配置时纠错自动跳过。也可用 `CLASSICAL_CORRECT_URL` / `CLASSICAL_CORRECT_API_KEY` / `CLASSICAL_CORRECT_MODEL` |
 | `DEMUCS` | `0` 关闭人声分离，默认开启 |
 | `INSTRUMENTS` | `0` 关闭乐器时间线，默认开启 |
 | `INSTRUMENT_STEMS` | `0` 关闭分轨，退回整曲分类；默认开启（先 Demucs 分轨再逐轨分类） |
@@ -310,7 +312,7 @@ node trae-plugin/setup.mjs
 
 工具：
 
-- `analyze_music`：参数 `file_path` 或 `url`（二选一，`url` 为直链或平台页面），可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`（默认 `compact`）、`vocal`（默认 false）、`vocal_source`
+- `analyze_music`：参数 `file_path` 或 `url`（二选一，`url` 为直链或平台页面），可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`（默认 `compact`）、`vocal`（默认 false）、`vocal_source`、`classical`（默认 false，对 ASR 文言文做可选 LLM 纠错）
 - `analyze_prosody`：分析语音的语气（语速/停顿/音高起伏/音量变化/重音词），参数 `file_path`，可选 `asr`（默认 true）、`asr_url`、`language`；ASR 只用于词级时间戳与字数，不返回转写全文
 - `music_analyzer_health`：检查 ffmpeg / Node 状态
 
@@ -366,7 +368,7 @@ node integrations/workbuddy/setup.mjs
 
 保存后重启 WorkBuddy 或刷新 MCP，就能在对话里让它分析本地音频：
 
-- `analyze_music`：参数 `file_path`（或 `url`），可选 `lrc_path`、`asr`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`
+- `analyze_music`：参数 `file_path`（或 `url`），可选 `lrc_path`、`asr`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`、`classical`（默认 false，对 ASR 文言文做可选 LLM 纠错）
 - `music_analyzer_health`：检查分析服务
 - `music_analyzer_start`：本机后台启动分析服务
 
@@ -435,7 +437,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.6.14","ffmpeg":true}
+{"ok":true,"version":"0.6.15","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -476,7 +478,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.6.14","ffmpeg":true}
+{"ok":true,"version":"0.6.15","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -507,7 +509,10 @@ node analyze.mjs song.mp3 --lrc song.lrc
 | `detail` | 否 | `compact` 返回省 token 的精简结果，`full` 返回完整字段 |
 | `vocal` | 否 | `true` 时分离人声并输出 `vocal` 演唱指标，默认关闭（需要 ASR 服务） |
 | `vocalSource` | 否 | `auto`（默认，清唱用原音频）/ `mix`（强制 Demucs 分离）/ `original`（直接用原音频） |
+| `classical` | 否 | `true` 时对 ASR 识别出的文言文/古诗文做可选的 LLM 纠错（也接受 `classicalCorrection: true`）；默认 `false`。需要配置 `AI_HEAR_LLM_URL` / `AI_HEAR_LLM_API_KEY` / `AI_HEAR_LLM_MODEL`，或 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY`；未配置时自动跳过，不影响分析 |
 | `options` | 否 | 分析参数，通常不用改 |
+
+`classical: true` 时，歌词来自 ASR 的部分会按段交给 OpenAI 兼容 LLM 做保守校对（只改同音字、形近字、生僻字、人名地名与篇名，不改写、不补写、不翻译；`title` / `artist` 会作为篇名上下文一起发送）。成功时 `result.lyrics.classicalCorrected = true`，歌词行文本替换为纠正后的文本，`result.asr.correctedText` 是纠正后的全文，`result.asr.classicalCorrection` 记录 `{ requested, applied, provider, model, changedLines, totalLines, reason, error }`；LLM 未配置或请求失败时 `applied: false` 并附原因，分析结果仍返回原始 ASR 文本。`AI_HEAR_LLM_URL` 可指向任意 OpenAI 兼容服务（包括本地 Ollama / LM Studio），未显式指定时按 `DEEPSEEK_API_KEY` → DeepSeek、`OPENAI_API_KEY` → OpenAI 推断。
 
 响应：
 
@@ -581,7 +586,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 ```json
 {
   "ok": true,
-  "version": "0.6.14",
+  "version": "0.6.15",
   "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
   "prosody": {
     "durationSec": 6.4,
@@ -876,19 +881,19 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.6.14**，见根目录 `VERSION`。
+当前仓库版本 **0.6.15**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.6.14
-- `integrations/server/package.json`：0.6.14
-- `integrations/asr`：0.6.14
-- Koishi / Discord / Telegram / WeChat 适配器：0.6.14
-- Mirai 插件描述：0.6.14
-- `integrations/deepseek-harness`：0.6.14
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.14
-- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.14
-- `integrations/workbuddy`：0.6.14
-- `trae-plugin`：0.6.14
-- `manifest.json` / `AGENTS.md`：0.6.14
+- `package.json`（分析内核）：0.6.15
+- `integrations/server/package.json`：0.6.15
+- `integrations/asr`：0.6.15
+- Koishi / Discord / Telegram / WeChat 适配器：0.6.15
+- Mirai 插件描述：0.6.15
+- `integrations/deepseek-harness`：0.6.15
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.15
+- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.15
+- `integrations/workbuddy`：0.6.15
+- `trae-plugin`：0.6.15
+- `manifest.json` / `AGENTS.md`：0.6.15
 
 ## 已知限制
 

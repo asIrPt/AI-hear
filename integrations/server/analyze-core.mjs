@@ -25,6 +25,7 @@ import {
   NOTE_NAMES,
 } from '../../music-analyzer.js';
 import { VOICE_PROFILE, VOICE_PROFILE_VER } from './vocal-construct.mjs';
+import { correctClassicalLines } from './classical-correct.mjs';
 
 const { decode: decodeSilk, isSilk } = silkWasm;
 
@@ -50,7 +51,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.6.14 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.6.15 (+https://github.com/asIrPt/ai-hear)';
 /**
  * 歌词源顺序。每个源都可以单独关掉——这类接口随时会加登录或改签名，
  * 坏一个不该拖垮整条取词链。默认 LRCLIB（无鉴权、结构稳定）+ 网易云（中文覆盖好）。
@@ -1257,6 +1258,7 @@ async function lookupLrclibLyrics(trackName, artistName, durationSec, hasDuratio
  * @param {string} [input.asrUrl] ASR 服务地址
  * @param {string} [input.language] ASR 语言提示（zh / en…；空或 auto 为自动检测）
  * @param {boolean} [input.speech] 语音输入（跳过 ASR 侧的 Demucs 人声分离与 VAD）
+ * @param {boolean} [input.classical] ASR 歌词使用后，是否可选调用 LLM 做古文纠错（失败不影响分析）
  * @param {object} [input.options] 分析参数（frameSize/hopSize/minFrequency/maxFrequency）
  */
 export async function analyzeBuffer({
@@ -1274,6 +1276,7 @@ export async function analyzeBuffer({
   vocalSource = 'auto',
   lyricsText = '',
   subtitleLrc = '',
+  classical = false,
   options = {},
 }) {
   if (!buffer || !buffer.length) throw new Error('音频为空');
@@ -1376,10 +1379,41 @@ export async function analyzeBuffer({
           }
         }
         if (!alignment && asrSegments.length) {
-          const lrcText = segmentsToLRC(asrSegments);
+          let lrcSegments = asrSegments;
+          let classicalCorrected = false;
+          if (classical) {
+            const correction = await correctClassicalLines(
+              asrSegments.map((segment) => String(segment.text || '').trim()),
+              { title, artist },
+            );
+            asrResult.classicalCorrection = {
+              requested: true,
+              applied: correction.applied === true,
+              provider: correction.provider || null,
+              model: correction.model || null,
+              changedLines: correction.changedLines ?? null,
+              totalLines: asrSegments.length,
+              reason: correction.reason || null,
+              error: correction.error || null,
+            };
+            if (
+              correction.applied === true &&
+              Array.isArray(correction.lines) &&
+              correction.lines.length === asrSegments.length
+            ) {
+              lrcSegments = asrSegments.map((segment, index) => ({
+                ...segment,
+                text: correction.lines[index] || segment.text,
+              }));
+              asrResult.correctedText = correction.lines.join('\n');
+              classicalCorrected = true;
+            }
+          }
+          const lrcText = segmentsToLRC(lrcSegments);
           alignment = alignLyrics(analysis, parseLRC(lrcText));
           if (alignment) {
             alignment.source = 'asr';
+            if (classicalCorrected) alignment.classicalCorrected = true;
             markASRConfidence(alignment, asrResult);
           }
         }
@@ -1602,7 +1636,9 @@ function buildText(result) {
   if (result.lyrics) {
     const source =
       result.lyrics.source === 'asr'
-        ? 'ASR 识别'
+        ? result.lyrics.classicalCorrected
+          ? 'ASR 识别（古文纠错）'
+          : 'ASR 识别'
         : result.lyrics.source === 'lrclib'
           ? '在线歌词库（LRCLIB）'
           : result.lyrics.source === 'netease'
@@ -1756,6 +1792,7 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
     lyrics: alignment
       ? {
           source: alignment.source || 'lrc',
+          classicalCorrected: alignment.classicalCorrected === true,
           title: alignment.meta.ti || null,
           artist: alignment.meta.ar || null,
           lineCount: alignment.lineCount,
@@ -1786,6 +1823,8 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
           language: asr.language || null,
           segmentCount: Array.isArray(asr.segments) ? asr.segments.length : 0,
           text: asr.text || '',
+          correctedText: asr.correctedText || null,
+          classicalCorrection: asr.classicalCorrection || null,
           error: asr.error || null,
         }
       : null,
@@ -1946,6 +1985,7 @@ export function buildCompactSummary(
     lyrics: alignment
       ? {
           source: alignment.source || 'lrc',
+          classicalCorrected: alignment.classicalCorrected === true,
           lineCount: alignment.lineCount,
           matchedLineRatio: num(alignment.noteLineRatio, 2),
           lowConfidenceCount: alignment.lowConfidenceCount ?? null,
@@ -1967,6 +2007,7 @@ export function buildCompactSummary(
           backend: asr.backend || null,
           model: asr.model || null,
           language: asr.language || null,
+          classicalCorrection: asr.classicalCorrection || null,
           error: asr.error || null,
         }
       : null,
@@ -2038,6 +2079,7 @@ export function buildMinimalSummary(analysis, alignment, filename = 'audio', asr
     lyrics: alignment
       ? {
           source: alignment.source || 'lrc',
+          classicalCorrected: alignment.classicalCorrected === true,
           lineCount: alignment.lineCount,
           lowConfidenceCount: alignment.lowConfidenceCount ?? null,
         }
@@ -2069,7 +2111,8 @@ export function buildMinimalSummary(analysis, alignment, filename = 'audio', asr
   );
   if (alignment) {
     const low = alignment.lowConfidenceCount ? `，${alignment.lowConfidenceCount} 处存疑` : '';
-    parts.push(`歌词 ${alignment.lineCount} 句${low}`);
+    const corrected = alignment.classicalCorrected ? '，已古文纠错' : '';
+    parts.push(`歌词 ${alignment.lineCount} 句${low}${corrected}`);
   }
 
   return { text: `${parts.join(' · ')}\n需要细节时用 query_analysis 取指定秒段。`, result };

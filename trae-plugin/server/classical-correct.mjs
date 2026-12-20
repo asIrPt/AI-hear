@@ -1,0 +1,228 @@
+/**
+ * 可选古文纠错：把 ASR 识别出的古诗文/文言文交给 OpenAI 兼容的 LLM 做保守校正。
+ *
+ * 只纠正同音字、形近字、生僻字、人名地名与篇名，不改写、不补写、不翻译；
+ * 未配置 LLM 或请求失败时返回未应用，不影响正常分析结果。
+ *
+ * 环境变量：
+ *   AI_HEAR_LLM_URL / CLASSICAL_CORRECT_URL   OpenAI 兼容地址（完整 /chat/completions 或 base URL）
+ *   AI_HEAR_LLM_API_KEY / CLASSICAL_CORRECT_API_KEY
+ *   未显式指定时，有 DEEPSEEK_API_KEY 用 DeepSeek，有 OPENAI_API_KEY 用 OpenAI
+ *   AI_HEAR_LLM_MODEL / CLASSICAL_CORRECT_MODEL（默认 deepseek-chat 或 gpt-4o-mini）
+ *   AI_HEAR_LLM_TIMEOUT_MS / CLASSICAL_CORRECT_TIMEOUT_MS（默认 30000）
+ */
+
+const DEFAULT_TIMEOUT_MS = 30000;
+const MAX_LINES_PER_CHUNK = 40;
+const MAX_CHARS_PER_CHUNK = 4000;
+
+const SYSTEM_PROMPT = `你是古诗文/文言文转写校对助手。用户给的是语音识别（ASR）得到的文本，可能存在同音字、形近字、生僻字、人名地名和篇名的错字。
+要求：
+1. 只纠正明显听错/写错的字词，优先依据文言文常用词、成语、典故和上下文判断。
+2. 保持原意、语序和句式，不要翻译、不要润色、不要扩写或缩写，不要补全原文没有的句子。
+3. 拿不准的字保持原样，不要为了通顺而改写。
+4. 如果输入不是文言文/古诗文，或没有明显错字，请原样返回。
+5. 输出必须与输入行数完全相同，每行格式为「序号. 文本」，不要输出解释、Markdown 代码块或额外内容。`;
+
+function readEnv(...names) {
+  for (const name of names) {
+    const value = process.env[name];
+    if (value && String(value).trim()) return String(value).trim();
+  }
+  return '';
+}
+
+function normalizeEndpoint(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  const trimmed = value.replace(/\/+$/, '');
+  if (/\/chat\/completions$/i.test(trimmed)) return trimmed;
+  if (/\/v\d+$/i.test(trimmed)) return `${trimmed}/chat/completions`;
+  // DeepSeek 的 base URL 直接接 /chat/completions；OpenAI 兼容服务通常是 /v1/chat/completions
+  if (/deepseek\.com$/i.test(trimmed)) return `${trimmed}/chat/completions`;
+  return `${trimmed}/v1/chat/completions`;
+}
+
+export function classicalCorrectionConfig() {
+  const explicitUrl = normalizeEndpoint(readEnv('AI_HEAR_LLM_URL', 'CLASSICAL_CORRECT_URL'));
+  const explicitKey = readEnv('AI_HEAR_LLM_API_KEY', 'CLASSICAL_CORRECT_API_KEY');
+  const deepseekKey = readEnv('DEEPSEEK_API_KEY');
+  const openaiKey = readEnv('OPENAI_API_KEY');
+
+  let url = explicitUrl;
+  let apiKey = explicitKey;
+  let provider = 'llm';
+  if (!url) {
+    if (deepseekKey && !openaiKey) {
+      url = 'https://api.deepseek.com/chat/completions';
+      apiKey = apiKey || deepseekKey;
+      provider = 'deepseek';
+    } else if (openaiKey) {
+      url = 'https://api.openai.com/v1/chat/completions';
+      apiKey = apiKey || openaiKey;
+      provider = 'openai';
+    }
+  }
+  if (url && !apiKey) {
+    apiKey = /deepseek/i.test(url) ? deepseekKey : openaiKey || deepseekKey;
+  }
+  const explicitModel = readEnv('AI_HEAR_LLM_MODEL', 'CLASSICAL_CORRECT_MODEL', 'OPENAI_MODEL', 'DEEPSEEK_MODEL');
+  const model = explicitModel || (url && /deepseek/i.test(url) ? 'deepseek-chat' : 'gpt-4o-mini');
+  const timeoutMs = Number(readEnv('AI_HEAR_LLM_TIMEOUT_MS', 'CLASSICAL_CORRECT_TIMEOUT_MS')) || DEFAULT_TIMEOUT_MS;
+  return { url, apiKey, model, timeoutMs, provider };
+}
+
+function chunkLines(lines) {
+  const chunks = [];
+  let current = [];
+  let chars = 0;
+  for (const line of lines) {
+    if (current.length && (current.length >= MAX_LINES_PER_CHUNK || chars + line.length > MAX_CHARS_PER_CHUNK)) {
+      chunks.push(current);
+      current = [];
+      chars = 0;
+    }
+    current.push(line);
+    chars += line.length;
+  }
+  if (current.length) chunks.push(current);
+  return chunks;
+}
+
+function buildUserPrompt(lines, { title = '', artist = '' } = {}) {
+  const context = [];
+  if (title) context.push(`篇名/标题：${title}`);
+  if (artist) context.push(`作者/朗诵者：${artist}`);
+  return [
+    ...(context.length ? [context.join('\n'), ''] : []),
+    '下面是用语音识别得到的文本，请逐行做保守校对：',
+    ...lines.map((line, index) => `${index + 1}. ${line}`),
+  ].join('\n');
+}
+
+function parseNumberedLines(content, expectedCount) {
+  const text = String(content || '')
+    .replace(/^```[a-zA-Z]*\s*\n?/, '')
+    .replace(/\n?```\s*$/, '')
+    .trim();
+  if (!text) return null;
+  const map = new Map();
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = line.match(/^(\d+)\s*[.、．:：)]\s*(.*)$/);
+    if (!match) continue;
+    const index = Number(match[1]);
+    if (index >= 1 && index <= expectedCount) map.set(index, match[2].trim());
+  }
+  if (map.size === expectedCount) {
+    return Array.from({ length: expectedCount }, (_, index) => map.get(index + 1));
+  }
+  const plain = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (plain.length === expectedCount && !plain.some((line) => /^\d+\s*[.、．:：)]/.test(line))) {
+    return plain;
+  }
+  return null;
+}
+
+async function requestChunk(config, lines, context) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), config.timeoutMs);
+  try {
+    const response = await fetch(config.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
+      },
+      body: JSON.stringify({
+        model: config.model,
+        temperature: 0,
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: buildUserPrompt(lines, context) },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    const raw = await response.text();
+    if (!response.ok) {
+      throw new Error(`LLM 请求失败（HTTP ${response.status}）：${raw.slice(0, 200)}`);
+    }
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      throw new Error('LLM 返回的不是 JSON');
+    }
+    const content = data && data.choices && data.choices[0] && data.choices[0].message
+      ? data.choices[0].message.content
+      : null;
+    const text = Array.isArray(content)
+      ? content.map((part) => (part && typeof part.text === 'string' ? part.text : '')).join('')
+      : content;
+    if (typeof text !== 'string' || !text.trim()) throw new Error('LLM 响应缺少文本内容');
+    const parsed = parseNumberedLines(text, lines.length);
+    if (!parsed) throw new Error(`LLM 返回的行数与输入不一致（期望 ${lines.length} 行）`);
+    return parsed;
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new Error(`LLM 请求超时（${config.timeoutMs}ms）`);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 对 ASR 文本行做古文纠错。
+ * @param {string[]} lines ASR 分段文本
+ * @param {{title?: string, artist?: string}} [context]
+ * @returns {Promise<{applied: boolean, skipped?: boolean, lines: string[], changedLines?: number, totalLines?: number, model?: string|null, provider?: string|null, reason?: string, error?: string}>}
+ */
+export async function correctClassicalLines(lines, context = {}) {
+  const input = (Array.isArray(lines) ? lines : []).map((line) => String(line == null ? '' : line).trim());
+  if (!input.length) {
+    return { applied: false, skipped: true, reason: '没有可校对的文本', lines: input };
+  }
+  const config = classicalCorrectionConfig();
+  if (!config.url) {
+    return {
+      applied: false,
+      skipped: true,
+      reason: '未配置 LLM：请设置 AI_HEAR_LLM_URL / AI_HEAR_LLM_API_KEY / AI_HEAR_LLM_MODEL（或 DEEPSEEK_API_KEY / OPENAI_API_KEY）',
+      lines: input,
+      model: null,
+      provider: null,
+    };
+  }
+  try {
+    const corrected = [];
+    for (const chunk of chunkLines(input)) {
+      const result = await requestChunk(config, chunk, context);
+      corrected.push(...result);
+    }
+    let changedLines = 0;
+    for (let i = 0; i < input.length; i++) {
+      if ((corrected[i] || '') !== input[i]) changedLines += 1;
+    }
+    return {
+      applied: true,
+      lines: corrected,
+      changedLines,
+      totalLines: input.length,
+      model: config.model,
+      provider: config.provider,
+    };
+  } catch (err) {
+    return {
+      applied: false,
+      lines: input,
+      model: config.model || null,
+      provider: config.provider || null,
+      error: err && err.message ? err.message : String(err),
+    };
+  }
+}

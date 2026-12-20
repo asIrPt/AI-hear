@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.6.14';
+const VERSION = '0.6.15';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -143,7 +143,7 @@ function cachePut(key, value) {
   ANALYSIS_CACHE.set(key, value);
 }
 
-async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, title = '', artist = '', detail = 'compact', vocal = false, vocalSource = 'auto', mediaUrl = '') {
+async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, title = '', artist = '', detail = 'compact', vocal = false, vocalSource = 'auto', mediaUrl = '', classical = false) {
   const link = (mediaUrl || '').trim();
   let buffer = null;
   let filename = '';
@@ -192,6 +192,7 @@ async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, titl
         title,
         artist,
         detail,
+        classical: classical === true,
       }),
     });
     const data = await response.json();
@@ -414,7 +415,7 @@ server.registerTool(
   {
     title: '分析音乐',
     description:
-      '分析音频/视频的调性、旋律、和声、节奏、音色与情感；没有 LRC 时先查在线歌词库，再看视频简介里有没有贴歌词，最后才用本地 ASR 识别并对齐。低置信度歌词句末会标（?）。默认用 Demucs 分离人声并单独分析音域、颤音、气声与演唱情感。支持 WAV、SILK、MP3、OGG 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。传 file_path 分析本地文件，传 url 让服务端自己抓（直链，或 B站/YouTube/抖音等页面，页面需要 yt-dlp）。返回的是测量数据，只用来帮你形成听感与判断：回复用户时只发感觉，不要发数据、数字或复述字段。',
+      '分析音频/视频的调性、旋律、和声、节奏、音色与情感；没有 LRC 时先查在线歌词库，再看视频简介里有没有贴歌词，最后才用本地 ASR 识别并对齐。低置信度歌词句末会标（?）。默认用 Demucs 分离人声并单独分析音域、颤音、气声与演唱情感。支持 WAV、SILK、MP3、OGG 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。传 file_path 分析本地文件，传 url 让服务端自己抓（直链，或 B站/YouTube/抖音等页面，页面需要 yt-dlp）。可选 classical:true 对 ASR 识别出的文言文/古诗文做 LLM 纠错（需配置 LLM 环境变量，未配置时自动跳过）。返回的是测量数据，只用来帮你形成听感与判断：回复用户时只发感觉，不要发数据、数字或复述字段。',
     inputSchema: {
       file_path: z.string().optional().describe('音频/视频文件的绝对路径，例如 D:/music/song.mp3；与 url 二选一'),
       url: z
@@ -439,13 +440,19 @@ server.registerTool(
         .enum(['minimal', 'compact', 'full'])
         .optional()
         .describe('返回详细程度：minimal（默认，只回十几个标量）、compact（含逐窗时间线）、full（完整字段）'),
+      classical: z
+        .boolean()
+        .optional()
+        .describe(
+          '可选，是否对 ASR 识别出的文言文/古诗文做 LLM 纠错（默认 false；需要配置 AI_HEAR_LLM_URL / AI_HEAR_LLM_API_KEY / AI_HEAR_LLM_MODEL，或 DEEPSEEK_API_KEY / OPENAI_API_KEY；未配置时自动跳过）',
+        ),
       image: z
         .boolean()
         .optional()
         .describe('是否额外返回一张 1000×500 的整段频谱图（PNG），比逐窗 JSON 更省 token，默认 false'),
     },
   },
-  async ({ file_path, url: mediaUrl, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal, vocal_source, image }) => {
+  async ({ file_path, url: mediaUrl, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal, vocal_source, classical, image }) => {
     if (!file_path && !mediaUrl) return errorResult('需要 file_path 或 url（二选一）');
     if (file_path && mediaUrl) return errorResult('file_path 与 url 只能二选一');
     try {
@@ -461,6 +468,7 @@ server.registerTool(
         vocal,
         vocal_source,
         mediaUrl,
+        classical,
       );
       const content = [{ type: 'text', text: `${data.text}\n\n${JSON.stringify(data.result)}` }];
       if (image === true) {

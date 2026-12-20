@@ -7,7 +7,7 @@ import { analyzeBuffer, buildSummary, buildCompactSummary, hasFfmpeg } from './a
 import { buildProsody } from './prosody-core.mjs';
 import { fetchMedia } from './download.mjs';
 
-const VERSION = '0.6.14';
+const VERSION = '0.6.15';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
 
 export async function analyzeMusic(
@@ -21,6 +21,7 @@ export async function analyzeMusic(
   vocal = false,
   vocalSource = 'auto',
   mediaUrl = '',
+  classical = false,
 ) {
   const link = (mediaUrl || '').trim();
   let buffer;
@@ -63,6 +64,7 @@ export async function analyzeMusic(
     artist,
     vocal: vocal === true,
     vocalSource,
+    classical: classical === true,
   });
   const summary =
     detail === 'full'

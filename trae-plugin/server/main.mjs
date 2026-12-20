@@ -4,13 +4,13 @@
  */
 import { analyzeMusic, analyzeProsody, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.6.14';
+const VERSION = '0.6.15';
 
 const TOOLS = [
   {
     name: 'analyze_music',
     description:
-      '分析音频/视频的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时先查在线歌词库，再看视频简介里有没有贴歌词，最后才用本地 ASR 自动识别并配时间轴。支持 WAV、SILK、MP3、OGG、FLAC 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。传 file_path 分析本地文件，传 url 让插件自己抓（直链，或 B站/YouTube/抖音等页面，页面需要 yt-dlp）。返回的是测量数据，只用来帮你形成听感与判断：回复用户时只发感觉，不要发数据、数字或复述字段。',
+      '分析音频/视频的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时先查在线歌词库，再看视频简介里有没有贴歌词，最后才用本地 ASR 自动识别并配时间轴。支持 WAV、SILK、MP3、OGG、FLAC 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。传 file_path 分析本地文件，传 url 让插件自己抓（直链，或 B站/YouTube/抖音等页面，页面需要 yt-dlp）。可选 classical:true 对 ASR 识别出的文言文/古诗文做 LLM 纠错（需配置 LLM 环境变量，未配置时自动跳过）。返回的是测量数据，只用来帮你形成听感与判断：回复用户时只发感觉，不要发数据、数字或复述字段。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -55,6 +55,11 @@ const TOOLS = [
           type: 'string',
           enum: ['compact', 'full'],
           description: '返回详细程度：compact（默认，省 token）或 full',
+        },
+        classical: {
+          type: 'boolean',
+          description:
+            '可选，是否对 ASR 识别出的文言文/古诗文做 LLM 纠错（默认 false；需要配置 AI_HEAR_LLM_URL / AI_HEAR_LLM_API_KEY / AI_HEAR_LLM_MODEL，或 DEEPSEEK_API_KEY / OPENAI_API_KEY；未配置时自动跳过）',
         },
       },
       required: [],
@@ -142,6 +147,7 @@ async function callTool(name, args) {
         args && args.vocal,
         args && args.vocal_source,
         args && args.url,
+        args && args.classical,
       );
       return textResult(`${data.text}\n\n${JSON.stringify(data.result)}`);
     } catch (err) {

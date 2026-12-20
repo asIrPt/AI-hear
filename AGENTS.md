@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.6.14**
+当前版本：**0.6.15**
 
 ## 0. 先决条件
 
@@ -79,7 +79,7 @@ node setup.mjs
 
 工具名：
 
-- `mcp__ai-hear__analyze_music`（参数：`file_path` 或 `url`，可选 `lrc_path`、`asr`、`asr_url`、`title`、`artist`、`detail` 默认 minimal、`vocal` 默认 false、`vocal_source`、`image` 默认 false）
+- `mcp__ai-hear__analyze_music`（参数：`file_path` 或 `url`，可选 `lrc_path`、`asr`、`asr_url`、`title`、`artist`、`detail` 默认 minimal、`vocal` 默认 false、`vocal_source`、`classical` 默认 false（对 ASR 文言文做可选 LLM 纠错）、`image` 默认 false）
 - `mcp__ai-hear__analyze_prosody`（参数：`file_path`，可选 `asr` 默认 true、`asr_url`、`endpoint`；语音输入走这个，返回语速/停顿/音高起伏/音量变化/重音词；ASR 只用于词级时间戳与字数，不返回转写全文）
 - `mcp__ai-hear__music_analyzer_health`
 - `mcp__ai-hear__music_analyzer_start`（参数：可选 `port`）
@@ -124,7 +124,7 @@ node trae-plugin/setup.mjs
 
 工具名（可能带 Trae 的 server 前缀）：
 
-- `analyze_music`（参数：`file_path`，或改传 `url` 抓链接，可选 `lrc_path`、`asr` 默认 true、`asr_url`、`title`、`artist`、`detail`、`vocal` 默认 false、`vocal_source`）
+- `analyze_music`（参数：`file_path`，或改传 `url` 抓链接，可选 `lrc_path`、`asr` 默认 true、`asr_url`、`title`、`artist`、`detail`、`vocal` 默认 false、`vocal_source`、`classical` 默认 false）
 - `analyze_prosody`（参数：`file_path`，可选 `asr` 默认 true、`asr_url`、`language`；分析语音的语气：语速/停顿/音高起伏/音量变化/重音词，不返回转写全文）
 - `music_analyzer_health`
 
@@ -219,7 +219,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.6.14","ffmpeg":true}
+{"ok":true,"version":"0.6.15","ffmpeg":true}
 ```
 
 ### HTTP 接口（不走 MCP 时）
@@ -231,8 +231,9 @@ node server.mjs
 {"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}
 ```
 
-返回 `{ "ok": true, "version": "0.6.14", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+返回 `{ "ok": true, "version": "0.6.15", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
 
+- **古文纠错（可选）**：`POST /analyze` 传 `classical: true`（或 `classicalCorrection: true`）时，歌词来自 ASR 的部分会交给 OpenAI 兼容 LLM 做保守校对（只改同音字/形近字/生僻字与专名，不改写不补写）；成功时 `result.lyrics.classicalCorrected = true`、`result.asr.correctedText` 为纠正后全文、`result.asr.classicalCorrection` 记录 `{requested, applied, provider, model, changedLines, totalLines, reason, error}`；未配置 LLM 或请求失败时 `applied: false` 并附原因，分析仍正常返回原始 ASR 文本。配置环境变量：`AI_HEAR_LLM_URL` / `AI_HEAR_LLM_API_KEY` / `AI_HEAR_LLM_MODEL`（也可用 `CLASSICAL_CORRECT_*`；未指定 URL 时按 `DEEPSEEK_API_KEY` → DeepSeek、`OPENAI_API_KEY` → OpenAI 推断）。命令行 `node integrations/server/analyze.mjs <文件> --asr --classical` 同样可用。
 - `POST /prosody`：**语音输入用**。请求体与 `/analyze` 同构（`audioBase64` 或 `url`），返回 `{ ok, text, prosody, asr }`。口径是语音而不是音乐：语速（整段与发声段内分开给）、停顿次数/时长/最长一次、音高（中位、音域 5–95 分位、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词。**不报调性、和弦、情感标签**——那些构念在朗读上没有意义。帧参数固定为 hop 1024、音高上限 600 Hz、开子八度修正；停顿判据是「比语音电平（RMS 90 分位）低 20 dB、持续 ≥0.25 秒」，首尾空白不算停顿。时长低于约 10 秒时 `loudness.trend` 不可靠。语音输入本身就是人声，这一路向 ASR 发 `speech: true`，ASR 会跳过 Demucs 人声分离与 VAD（`/transcribe` 也接受 `speech: true` 或 `demucs: false`）——短录音经分轨/VAD 削弱后 Whisper 容易把中文听成英文套话；语音输入也不复用英文歌词提示词 `WHISPER_PROMPT`，默认中文用简体中文语音提示（`WHISPER_SPEECH_PROMPT` 可覆盖），否则英文提示会把中文语音转成英文译文。MCP 工具名为 `analyze_prosody`。
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
@@ -330,7 +331,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.6.14",
+  "version": "0.6.15",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -357,6 +358,6 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.6.14`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.6.15`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
 
 推进规则：新增构念 / 新层走 minor，修 bug 与补端点走 patch；**发布前不允许留已知降级构念**（某条构念在真实入口上永远不可比，等同没实现）。服务重启后 `/health` 的版本要与记录里的 `analyzedBy` 一致；`impl` 只代表关系层，不代表测量侧。

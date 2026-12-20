@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.join(HERE, 'server.mjs').replace(/\\/g, '/');
-const VERSION = '0.6.14';
+const VERSION = '0.6.15';
 
 function parseArgs(argv) {
   const args = { _: [] };

@@ -6,6 +6,7 @@
  *   - server/download.mjs        从 integrations/server 复制（URL 抓取 / yt-dlp）
  *   - server/vocal-construct.mjs 从 integrations/server 复制（声部构念表）
  *   - server/prosody-core.mjs    从 integrations/server 复制（语气分析）
+ *   - server/classical-correct.mjs 从 integrations/server 复制（可选古文纠错）
  *   - server/vendor/silk-wasm/   从 integrations/server/node_modules 复制
  *
  * 修改分析内核后重新运行：node trae-plugin/build.mjs
@@ -61,6 +62,12 @@ fs.copyFileSync(
 fs.copyFileSync(
   path.join(REPO_ROOT, 'integrations', 'server', 'prosody-core.mjs'),
   path.join(SERVER_DIR, 'prosody-core.mjs'),
+);
+
+// 可选古文纠错：analyze-core 直接 import，必须一起复制
+fs.copyFileSync(
+  path.join(REPO_ROOT, 'integrations', 'server', 'classical-correct.mjs'),
+  path.join(SERVER_DIR, 'classical-correct.mjs'),
 );
 
 console.log('trae-plugin/server 已生成');
