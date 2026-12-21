@@ -34,6 +34,11 @@ $script:StoppedForCapture = $false
 $script:WasRunningBeforeCapture = $false
 $script:HotkeyBeforeCapture = ""
 $script:Timer = $null
+$script:RecTimer = $null
+$script:HostRunning = $false
+$script:ToggleLockUntil = [DateTime]::MinValue
+$script:StateFile = Join-Path (Split-Path -Parent $PSScriptRoot) ".ai-hear\voice-host-state.txt"
+$script:GuiHwndFile = Join-Path (Split-Path -Parent $PSScriptRoot) ".ai-hear\voice-gui.hwnd"
 $script:ModifierKeyNames = @(
   "ControlKey", "LControlKey", "RControlKey",
   "Menu", "LMenu", "RMenu",
@@ -113,7 +118,7 @@ function New-Check {
 
 $script:form = New-Object System.Windows.Forms.Form
 $script:form.Text = "ai-hear 语音输入"
-$script:form.ClientSize = [System.Drawing.Size]::new(544, 600)
+$script:form.ClientSize = [System.Drawing.Size]::new(544, 696)
 $script:form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
 $script:form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
 $script:form.MaximizeBox = $false
@@ -164,7 +169,21 @@ $lblHotkeyHint = New-Label "点击「录制热键」后按下组合键（需含 
 $lblHotkeyHint.ForeColor = $colorMuted
 $gbHotkey.Controls.Add($lblHotkeyHint)
 
-$gbContent = New-Group "插入内容" 16 212 512 150
+$gbQuick = New-Group "快捷录音" 16 212 512 88
+$script:form.Controls.Add($gbQuick)
+
+$script:btnToggleRecord = New-Object System.Windows.Forms.Button
+$script:btnToggleRecord.Location = [System.Drawing.Point]::new(18, 28)
+$script:btnToggleRecord.Size = [System.Drawing.Size]::new(220, 38)
+$script:btnToggleRecord.Text = "开始录音（同热键）"
+$script:btnToggleRecord.Font = [System.Drawing.Font]::new("Microsoft YaHei UI", 10, [System.Drawing.FontStyle]::Bold)
+$gbQuick.Controls.Add($script:btnToggleRecord)
+
+$lblQuickHint = New-Label "点一下开始，再点一下结束；结果粘贴到切换前的窗口" 252 26 246 40 8
+$lblQuickHint.ForeColor = $colorMuted
+$gbQuick.Controls.Add($lblQuickHint)
+
+$gbContent = New-Group "插入内容" 16 308 512 150
 $script:form.Controls.Add($gbContent)
 
 $script:chkTranscript = New-Check "语音转写（ASR 识别出的文字）" 18 30 476
@@ -180,7 +199,7 @@ $lblContentHint = New-Label "按上面顺序用空行分隔；至少勾选一项
 $lblContentHint.ForeColor = $colorMuted
 $gbContent.Controls.Add($lblContentHint)
 
-$gbRecord = New-Group "录音设置" 16 370 512 140
+$gbRecord = New-Group "录音设置" 16 466 512 140
 $script:form.Controls.Add($gbRecord)
 
 $lblMic = New-Label "麦克风：" 18 32 76 22
@@ -209,36 +228,36 @@ $gbRecord.Controls.Add($lblSec)
 $script:chkAutoPaste = New-Check "录完后自动粘贴到当前窗口（取消勾选则只复制到剪贴板）" 18 102 476
 $gbRecord.Controls.Add($script:chkAutoPaste)
 
-$script:lblMessage = New-Label "就绪" 20 518 504 22 9
+$script:lblMessage = New-Label "就绪" 20 614 504 22 9
 $script:lblMessage.ForeColor = $colorMuted
 $script:form.Controls.Add($script:lblMessage)
 
 $script:btnSave = New-Object System.Windows.Forms.Button
-$script:btnSave.Location = [System.Drawing.Point]::new(16, 548)
+$script:btnSave.Location = [System.Drawing.Point]::new(16, 644)
 $script:btnSave.Size = [System.Drawing.Size]::new(110, 34)
 $script:btnSave.Text = "保存设置"
 $script:form.Controls.Add($script:btnSave)
 
 $script:btnStart = New-Object System.Windows.Forms.Button
-$script:btnStart.Location = [System.Drawing.Point]::new(134, 548)
+$script:btnStart.Location = [System.Drawing.Point]::new(134, 644)
 $script:btnStart.Size = [System.Drawing.Size]::new(90, 34)
 $script:btnStart.Text = "启动"
 $script:form.Controls.Add($script:btnStart)
 
 $script:btnStop = New-Object System.Windows.Forms.Button
-$script:btnStop.Location = [System.Drawing.Point]::new(232, 548)
+$script:btnStop.Location = [System.Drawing.Point]::new(232, 644)
 $script:btnStop.Size = [System.Drawing.Size]::new(90, 34)
 $script:btnStop.Text = "停止"
 $script:form.Controls.Add($script:btnStop)
 
 $script:btnOpenDir = New-Object System.Windows.Forms.Button
-$script:btnOpenDir.Location = [System.Drawing.Point]::new(330, 548)
+$script:btnOpenDir.Location = [System.Drawing.Point]::new(330, 644)
 $script:btnOpenDir.Size = [System.Drawing.Size]::new(104, 34)
 $script:btnOpenDir.Text = "打开录音目录"
 $script:form.Controls.Add($script:btnOpenDir)
 
 $script:btnClose = New-Object System.Windows.Forms.Button
-$script:btnClose.Location = [System.Drawing.Point]::new(442, 548)
+$script:btnClose.Location = [System.Drawing.Point]::new(442, 644)
 $script:btnClose.Size = [System.Drawing.Size]::new(82, 34)
 $script:btnClose.Text = "关闭"
 $script:form.Controls.Add($script:btnClose)
@@ -262,14 +281,45 @@ function Get-Status {
   return Invoke-VoiceCli -CliArgs @("status")
 }
 
+function Get-HostState {
+  try {
+    return (Get-Content -LiteralPath $script:StateFile -Raw -ErrorAction Stop).Trim()
+  } catch {
+    return ""
+  }
+}
+
+function Update-RecordButton {
+  $state = Get-HostState
+  $enabled = -not $script:RecordingHotkey
+  if (-not $script:HostRunning) {
+    $script:btnToggleRecord.Text = "开始录音（同热键）"
+    $script:btnToggleRecord.Enabled = $enabled
+    return
+  }
+  if ($state -eq "RECORDING") {
+    $script:btnToggleRecord.Text = "停止录音（同热键）"
+    $script:btnToggleRecord.Enabled = $enabled
+  } elseif ($state -eq "PROCESSING") {
+    $script:btnToggleRecord.Text = "正在处理…"
+    $script:btnToggleRecord.Enabled = $false
+  } else {
+    $script:btnToggleRecord.Text = "开始录音（同热键）"
+    $script:btnToggleRecord.Enabled = $enabled
+  }
+}
+
 function Update-Status {
   param([switch]$Fast)
   $s = Get-Status -Fast:$Fast
   if (-not $s.ok) {
     $script:lblHost.Text = "● 状态读取失败"
     $script:lblHost.ForeColor = $colorRed
+    $script:HostRunning = $false
+    Update-RecordButton
     return $null
   }
+  $script:HostRunning = [bool]$s.running
   if ($s.running) {
     $script:lblHost.Text = "● 语音输入运行中（热键 $($s.hotkey)）"
     $script:lblHost.ForeColor = $colorGreen
@@ -289,6 +339,7 @@ function Update-Status {
   $script:lblSaveDir.Text = "录音目录：$($s.saveDir)（已有 $($s.recordings) 个录音）"
   $script:btnStart.Enabled = -not [bool]$s.running
   $script:btnStop.Enabled = [bool]$s.running
+  Update-RecordButton
   return $s
 }
 
@@ -489,6 +540,40 @@ $script:form.Add_KeyDown({
 
 $script:btnSave.Add_Click({ Save-Settings })
 
+$script:btnToggleRecord.Add_Click({
+  if ($script:RecordingHotkey) {
+    Set-Message "正在录制热键，请先按下组合键或按 Esc 取消" "warn"
+    return
+  }
+  $now = Get-Date
+  if ($now -lt $script:ToggleLockUntil) { return }
+  $script:ToggleLockUntil = $now.AddMilliseconds(700)
+  $st = Get-Status -Fast
+  $wasRunning = [bool]($st.ok -and $st.running)
+  if (-not $wasRunning) {
+    $startRes = Invoke-VoiceCli -CliArgs @("start")
+    if (-not $startRes.ok) {
+      Set-Message ("启动语音输入失败：" + $startRes.error) "error"
+      [void][System.Windows.Forms.MessageBox]::Show([string]$startRes.error, "ai-hear 语音输入", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error)
+      return
+    }
+  }
+  $res = Invoke-VoiceCli -CliArgs @("toggle")
+  if (-not $res.ok) {
+    Set-Message ("无法开始/结束录音：" + $res.error) "error"
+    return
+  }
+  if ($wasRunning -and $st.state -eq "RECORDING") {
+    Set-Message "正在结束录音并分析…" "info"
+  } elseif ($wasRunning) {
+    Set-Message "已发送开始录音指令，听到提示音后再开口" "info"
+  } else {
+    Set-Message "已启动语音输入并发送开始录音指令，听到提示音后再开口" "info"
+  }
+  Update-Status -Fast | Out-Null
+  Update-RecordButton
+})
+
 $script:btnStart.Add_Click({
   if ($script:StoppedForCapture) { Save-Settings; return }
   $res = Invoke-VoiceCli -CliArgs @("start")
@@ -537,6 +622,12 @@ $script:Timer.Add_Tick({
   if (-not $script:RecordingHotkey) { Update-Status -Fast | Out-Null }
 })
 
+$script:RecTimer = New-Object System.Windows.Forms.Timer
+$script:RecTimer.Interval = 400
+$script:RecTimer.Add_Tick({
+  if (-not $script:RecordingHotkey) { Update-RecordButton }
+})
+
 $script:form.Add_Shown({
   $script:form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
   try {
@@ -544,7 +635,13 @@ $script:form.Add_Shown({
     Load-ConfigToUi
     Update-Status | Out-Null
     $script:Timer.Start()
-    Set-Message "就绪：按热键开始录音，再按一次结束" "info"
+    $script:RecTimer.Start()
+    try {
+      $stateDir = Split-Path -Parent $script:StateFile
+      if (-not (Test-Path -LiteralPath $stateDir)) { [void](New-Item -ItemType Directory -Force -Path $stateDir) }
+      Set-Content -LiteralPath $script:GuiHwndFile -Value ([string]$script:form.Handle.ToInt64()) -Encoding ascii
+    } catch {}
+    Set-Message "就绪：按热键或点「开始录音」按钮开始，再按一次结束" "info"
   } finally {
     $script:form.Cursor = [System.Windows.Forms.Cursors]::Default
   }
@@ -554,10 +651,23 @@ $script:form.Add_FormClosing({
   if ($script:Timer) {
     try { $script:Timer.Stop(); $script:Timer.Dispose() } catch {}
   }
+  if ($script:RecTimer) {
+    try { $script:RecTimer.Stop(); $script:RecTimer.Dispose() } catch {}
+  }
+  try {
+    if (Test-Path -LiteralPath $script:GuiHwndFile) { Remove-Item -Force -LiteralPath $script:GuiHwndFile -ErrorAction SilentlyContinue }
+  } catch {}
   if ($script:StoppedForCapture) {
     $script:StoppedForCapture = $false
     [void](Invoke-VoiceCli -CliArgs @("start"))
   }
 })
+
+try {
+  [void]$script:form.Handle
+  $stateDir = Split-Path -Parent $script:StateFile
+  if (-not (Test-Path -LiteralPath $stateDir)) { [void](New-Item -ItemType Directory -Force -Path $stateDir) }
+  Set-Content -LiteralPath $script:GuiHwndFile -Value ([string]$script:form.Handle.ToInt64()) -Encoding ascii
+} catch {}
 
 [void]$script:form.ShowDialog()

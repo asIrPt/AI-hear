@@ -14,6 +14,7 @@
  *   node voice-input/voice-input.mjs config [--set key=value]   查看或修改配置
  *   node voice-input/voice-input.mjs apply --set key=value ...  保存配置并重启宿主（失败回滚）
  *   node voice-input/voice-input.mjs devices                    列出录音设备
+ *   node voice-input/voice-input.mjs toggle                     触发一次开始/结束录音（等同按热键）
  *   node voice-input/voice-input.mjs process <文件> [--json]    分析语音并保存录音
  *   node voice-input/voice-input.mjs run [选项]                 前台运行宿主（调试用）
  *
@@ -32,6 +33,8 @@ const STATE_DIR = path.join(REPO_ROOT, '.ai-hear');
 const CONFIG_FILE = path.join(STATE_DIR, 'voice-config.json');
 const PID_FILE = path.join(STATE_DIR, 'voice-input.pid');
 const LOG_FILE = path.join(STATE_DIR, 'voice-input.log');
+const TOGGLE_FILE = path.join(STATE_DIR, 'voice-toggle.req');
+const HOST_STATE_FILE = path.join(STATE_DIR, 'voice-host-state.txt');
 const HOST_PS1 = path.join(HERE, 'host.ps1');
 const GUI_PS1 = path.join(HERE, 'gui.ps1');
 const ANALYZER_MJS = path.join(REPO_ROOT, 'trae-plugin', 'server', 'analyzer.mjs');
@@ -423,6 +426,25 @@ function readState() {
   }
 }
 
+function readHostState() {
+  try {
+    return fs.readFileSync(HOST_STATE_FILE, 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+/** 请求宿主执行一次「开始/结束录音」，与按热键等价。 */
+function requestToggle() {
+  const state = readState();
+  if (!state || !isAlive(state.pid)) {
+    return { ok: false, error: '语音输入宿主未运行，请先启动' };
+  }
+  fs.mkdirSync(STATE_DIR, { recursive: true });
+  fs.writeFileSync(TOGGLE_FILE, `${Date.now()}\n`, 'utf8');
+  return { ok: true, requested: true, state: readHostState() || 'IDLE' };
+}
+
 function logTail(lines = 12) {
   try {
     const raw = fs.readFileSync(LOG_FILE, 'utf8');
@@ -635,9 +657,12 @@ async function status(args = {}) {
   }
   stats.sort((a, b) => b.mtimeMs - a.mtimeMs);
   const asr = args.fast ? null : await health(8790);
+  const hostState = running ? readHostState() || 'IDLE' : 'STOPPED';
   return {
     ok: true,
     running,
+    state: hostState,
+    recording: hostState === 'RECORDING',
     pid: running ? state.pid : null,
     hotkey: running ? state.hotkey : config.hotkey,
     mic: running ? state.mic || '(自动选择)' : config.mic || '(自动选择)',
@@ -740,6 +765,7 @@ if (args.help) {
   node voice-input/voice-input.mjs config [--set k=v ...]     查看或修改配置
   node voice-input/voice-input.mjs apply --set k=v ...        保存配置并重启宿主（失败自动回滚）
   node voice-input/voice-input.mjs devices                    列出录音设备
+  node voice-input/voice-input.mjs toggle                     触发一次开始/结束录音（等同按热键）
   node voice-input/voice-input.mjs process <文件> [--json]    分析语音并保存录音（打印要插入的文本）
   node voice-input/voice-input.mjs run [选项]                 前台运行宿主（调试用）
 
@@ -776,13 +802,14 @@ try {
   else if (command === 'devices') {
     const devices = listAudioDevices();
     printJson({ ok: true, devices: devices.map((name, index) => ({ index, name })), note: '用 start --mic <序号或名称> 指定录音设备' });
-  } else if (command === 'process') {
+  } else if (command === 'toggle') printJson(requestToggle());
+  else if (command === 'process') {
     const result = await processVoiceFile(args._[1]);
     if (args.json) printJson(result);
     else process.stdout.write(`${result.insertText}\n`);
   } else if (command === 'run') await run(args);
   else {
-    printJson({ ok: false, error: `未知命令：${command}（可选 gui / start / stop / status / config / apply / devices / process / run）` });
+    printJson({ ok: false, error: `未知命令：${command}（可选 gui / start / stop / status / toggle / config / apply / devices / process / run）` });
     process.exit(1);
   }
 } catch (err) {

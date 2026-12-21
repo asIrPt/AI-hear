@@ -162,8 +162,24 @@ function Show-Tip([string]$message, [string]$title = "ai-hear") {
   } catch {}
 }
 
+function Set-HostState([string]$value) {
+  $script:State = $value
+  try {
+    if ($script:StateFile) { [System.IO.File]::WriteAllText($script:StateFile, $value) }
+  } catch {}
+}
+
+function Get-GuiHwnd {
+  try {
+    if (-not (Test-Path -LiteralPath $script:GuiHwndFile)) { return [IntPtr]::Zero }
+    $raw = (Get-Content -LiteralPath $script:GuiHwndFile -Raw -ErrorAction Stop).Trim()
+    if ($raw -match '^\d+$') { return [IntPtr][long]$raw }
+  } catch {}
+  return [IntPtr]::Zero
+}
+
 function Set-Idle {
-  $script:State = "IDLE"
+  Set-HostState "IDLE"
   try { $script:Notify.Text = "ai-hear voice: idle ($Hotkey)" } catch {}
 }
 
@@ -211,7 +227,7 @@ function Start-Recording {
   }
   $script:RecordProc = $p
   $script:TempWav = $wav
-  $script:State = "RECORDING"
+  Set-HostState "RECORDING"
   Play-Cue "start"
   Write-Log "recording started (mic=$($script:MicName))"
   try { $script:Notify.Text = "ai-hear voice: recording ($Hotkey)" } catch {}
@@ -227,7 +243,7 @@ function Start-Recording {
 
 function Stop-Recording {
   if ($script:State -ne "RECORDING" -or $null -eq $script:RecordProc) { return }
-  $script:State = "PROCESSING"
+  Set-HostState "PROCESSING"
   Play-Cue "stop"
   if ($script:AutoTimer) {
     try { $script:AutoTimer.Stop(); $script:AutoTimer.Dispose() } catch {}
@@ -236,8 +252,21 @@ function Stop-Recording {
   try { $script:Notify.Text = "ai-hear voice: processing..." } catch {}
   Show-Tip "Processing voice..."
   # Remember the window focused when the stop hotkey was pressed (usually Trae input).
+  # When recording is toggled from the settings window, the foreground window is the
+  # settings window itself; paste into the last external window instead.
   try {
-    $script:TargetWindow = [VoiceNative]::GetForegroundWindow()
+    $fg = [VoiceNative]::GetForegroundWindow()
+    $gui = Get-GuiHwnd
+    $last = $script:LastExternalWindow
+    if ($gui.ToInt64() -ne 0 -and $fg.ToInt64() -eq $gui.ToInt64()) {
+      if ($last.ToInt64() -ne 0 -and $last.ToInt64() -ne $gui.ToInt64()) {
+        $fg = $last
+        Write-Log "stop from settings window: using last external window"
+      }
+    } elseif ($fg.ToInt64() -eq 0 -and $last.ToInt64() -ne 0 -and ($gui.ToInt64() -eq 0 -or $last.ToInt64() -ne $gui.ToInt64())) {
+      $fg = $last
+    }
+    $script:TargetWindow = $fg
     Write-Log ("target window: hwnd=" + $script:TargetWindow + " title=" + [VoiceNative]::WindowTitle($script:TargetWindow))
   } catch {
     $script:TargetWindow = [IntPtr]::Zero
@@ -369,35 +398,44 @@ function Test-HotkeyDown {
 }
 
 function Handle-Hotkey {
+  param([switch]$FromGui)
   $now = Get-Date
-  Write-Log "hotkey fired (state=$($script:State))"
-  if ($script:WaitingRelease) {
-    Write-Log "hotkey ignored (keys still down)"
-    return
+  if ($FromGui) {
+    Write-Log "toggle requested from settings window (state=$($script:State))"
+  } else {
+    Write-Log "hotkey fired (state=$($script:State))"
   }
-  if ($now -lt $script:IgnoreHotkeyUntil) {
-    Write-Log "hotkey ignored (cooldown after paste)"
-    return
+  if (-not $FromGui) {
+    if ($script:WaitingRelease) {
+      Write-Log "hotkey ignored (keys still down)"
+      return
+    }
+    if ($now -lt $script:IgnoreHotkeyUntil) {
+      Write-Log "hotkey ignored (cooldown after paste)"
+      return
+    }
   }
   if (($now - $script:LastHotkeyAt).TotalMilliseconds -lt 400) {
-    Write-Log "hotkey ignored (debounce)"
+    Write-Log "toggle ignored (debounce)"
     return
   }
   $script:LastHotkeyAt = $now
-  # Require all keys released before accepting the next hotkey (avoid key-repeat toggles)
-  $script:WaitingRelease = $true
-  if ($script:ReleaseTimer) {
-    try { $script:ReleaseTimer.Stop(); $script:ReleaseTimer.Dispose() } catch {}
-  }
-  $script:ReleaseTimer = New-Object System.Windows.Forms.Timer
-  $script:ReleaseTimer.Interval = 60
-  $script:ReleaseTimer.Add_Tick({
-    if (-not (Test-HotkeyDown)) {
-      $script:WaitingRelease = $false
-      try { $script:ReleaseTimer.Stop() } catch {}
+  if (-not $FromGui) {
+    # Require all keys released before accepting the next hotkey (avoid key-repeat toggles)
+    $script:WaitingRelease = $true
+    if ($script:ReleaseTimer) {
+      try { $script:ReleaseTimer.Stop(); $script:ReleaseTimer.Dispose() } catch {}
     }
-  })
-  $script:ReleaseTimer.Start()
+    $script:ReleaseTimer = New-Object System.Windows.Forms.Timer
+    $script:ReleaseTimer.Interval = 60
+    $script:ReleaseTimer.Add_Tick({
+      if (-not (Test-HotkeyDown)) {
+        $script:WaitingRelease = $false
+        try { $script:ReleaseTimer.Stop() } catch {}
+      }
+    })
+    $script:ReleaseTimer.Start()
+  }
   switch ($script:State) {
     "IDLE" { Start-Recording }
     "RECORDING" { Stop-Recording }
@@ -408,7 +446,10 @@ function Handle-Hotkey {
 function Exit-Host {
   try { if ($script:RecordProc -and -not $script:RecordProc.HasExited) { $script:RecordProc.Kill() } } catch {}
   try { if ($script:AutoTimer) { $script:AutoTimer.Stop(); $script:AutoTimer.Dispose() } } catch {}
+  try { if ($script:FgTimer) { $script:FgTimer.Stop(); $script:FgTimer.Dispose() } } catch {}
+  try { if ($script:ToggleTimer) { $script:ToggleTimer.Stop(); $script:ToggleTimer.Dispose() } } catch {}
   try { if ($script:TempWav -and (Test-Path -LiteralPath $script:TempWav)) { Remove-Item -Force -LiteralPath $script:TempWav -ErrorAction SilentlyContinue } } catch {}
+  try { if ($script:StateFile) { [System.IO.File]::WriteAllText($script:StateFile, "IDLE") } } catch {}
   try { if ($script:Notify) { $script:Notify.Visible = $false; $script:Notify.Dispose() } } catch {}
   try { if ($script:HotkeyWindow) { $script:HotkeyWindow.Unregister() } } catch {}
   [System.Windows.Forms.Application]::ExitThread()
@@ -425,10 +466,23 @@ try {
   $script:Notify = $null
   $script:HotkeyWindow = $null
   $script:TargetWindow = [IntPtr]::Zero
+  $script:LastExternalWindow = [IntPtr]::Zero
   $script:IgnoreHotkeyUntil = [DateTime]::MinValue
   $script:LastHotkeyAt = [DateTime]::MinValue
   $script:WaitingRelease = $false
   $script:ReleaseTimer = $null
+  $script:FgTimer = $null
+  $script:ToggleTimer = $null
+  $script:StateFile = $null
+  $script:GuiHwndFile = $null
+  $script:ToggleFile = $null
+  if (-not [string]::IsNullOrWhiteSpace($Processor)) {
+    $stateDir = Join-Path (Split-Path -Parent (Split-Path -Parent $Processor)) ".ai-hear"
+    try { [System.IO.Directory]::CreateDirectory($stateDir) | Out-Null } catch {}
+    $script:StateFile = Join-Path $stateDir "voice-host-state.txt"
+    $script:GuiHwndFile = Join-Path $stateDir "voice-gui.hwnd"
+    $script:ToggleFile = Join-Path $stateDir "voice-toggle.req"
+  }
 
   $parsed = Parse-Hotkey $Hotkey
   $script:MicName = Resolve-Mic
@@ -463,6 +517,37 @@ try {
   $itemExit.Add_Click({ Exit-Host })
   $script:Notify.ContextMenuStrip = $menu
   $script:Notify.Visible = $true
+
+  Set-HostState "IDLE"
+  $script:FgTimer = New-Object System.Windows.Forms.Timer
+  $script:FgTimer.Interval = 250
+  $script:FgTimer.Add_Tick({
+    try {
+      $fg = [VoiceNative]::GetForegroundWindow()
+      if ($fg.ToInt64() -eq 0) { return }
+      $gui = Get-GuiHwnd
+      if ($gui.ToInt64() -ne 0) {
+        if ($fg.ToInt64() -eq $gui.ToInt64()) { return }
+        if ($script:LastExternalWindow.ToInt64() -eq $gui.ToInt64()) { $script:LastExternalWindow = [IntPtr]::Zero }
+      }
+      $script:LastExternalWindow = $fg
+    } catch {}
+  })
+  $script:FgTimer.Start()
+
+  if ($script:ToggleFile) {
+    $script:ToggleTimer = New-Object System.Windows.Forms.Timer
+    $script:ToggleTimer.Interval = 100
+    $script:ToggleTimer.Add_Tick({
+      try {
+        if (Test-Path -LiteralPath $script:ToggleFile) {
+          Remove-Item -Force -LiteralPath $script:ToggleFile -ErrorAction SilentlyContinue
+          Handle-Hotkey -FromGui
+        }
+      } catch {}
+    })
+    $script:ToggleTimer.Start()
+  }
 
   Write-Log ("host ready (hotkey=$Hotkey, mic=$($script:MicName), noPaste=$($script:NoPaste))")
   Show-Tip ("Voice input ready ($Hotkey)")

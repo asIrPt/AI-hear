@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.6.17**
+> 当前版本：**0.6.18**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -43,7 +43,7 @@ ai-hear/
 ├─ voice-input/             # 独立的本机热键语音输入（设置窗口 + 宿主，不绑定 Trae）
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.6.17）
+├─ VERSION                  # 仓库版本（0.6.18）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -275,6 +275,7 @@ node integrations/deepseek-harness/speech-setup.mjs --print    # 只打印
 - **热键绑定**：点击「录制热键」按下新组合键（需含 Ctrl / Alt / Shift / Win，Esc 取消），默认 `Ctrl+Alt+Space`；录制时会暂时停掉宿主，保存后按新热键重启，热键冲突或无效时自动回滚到原设置。
 - **插入内容**：分别勾选 `[语音转写]`（ASR 识别出的文字）、`[语气分析]`（语速、停顿、音高起伏、音量变化、重音词）、`[录音已保存：路径]`，按顺序用空行分隔，至少勾选一项。
 - **录音设置**：麦克风、最长录音秒数（默认 300）、是否自动粘贴（不勾选只写入剪贴板）；状态区显示宿主与 ASR 服务状态，可启动/停止、打开录音目录。
+- **快捷录音**：设置窗口里的「开始录音 / 停止录音（同热键）」按钮与热键等价，不用记热键也能开始和结束录音；从窗口触发时结果会粘贴到切回设置窗口前的那个窗口（不会粘进设置窗口）。宿主未运行时点按钮会自动启动。
 
 命令行等价操作：
 
@@ -282,6 +283,7 @@ node integrations/deepseek-harness/speech-setup.mjs --print    # 只打印
 node voice-input/voice-input.mjs gui                            # 打开设置窗口
 node voice-input/voice-input.mjs start                          # 后台启动（按配置里的热键/麦克风）
 node voice-input/voice-input.mjs status                         # 查看宿主与 ASR 状态
+node voice-input/voice-input.mjs toggle                         # 开始/结束录音（等同按热键）
 node voice-input/voice-input.mjs stop
 node voice-input/voice-input.mjs config                         # 查看配置
 node voice-input/voice-input.mjs apply --set hotkey=Ctrl+Alt+D  # 保存并重启宿主（失败回滚）
@@ -437,7 +439,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.6.17","ffmpeg":true}
+{"ok":true,"version":"0.6.18","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -478,7 +480,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.6.17","ffmpeg":true}
+{"ok":true,"version":"0.6.18","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -588,7 +590,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 ```json
 {
   "ok": true,
-  "version": "0.6.17",
+  "version": "0.6.18",
   "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
   "correctedText": null,
   "classicalCorrection": null,
@@ -885,19 +887,19 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.6.17**，见根目录 `VERSION`。
+当前仓库版本 **0.6.18**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.6.17
-- `integrations/server/package.json`：0.6.17
-- `integrations/asr`：0.6.17
-- Koishi / Discord / Telegram / WeChat 适配器：0.6.17
-- Mirai 插件描述：0.6.17
-- `integrations/deepseek-harness`：0.6.17
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.17
-- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.17
-- `integrations/workbuddy`：0.6.17
-- `trae-plugin`：0.6.17
-- `manifest.json` / `AGENTS.md`：0.6.17
+- `package.json`（分析内核）：0.6.18
+- `integrations/server/package.json`：0.6.18
+- `integrations/asr`：0.6.18
+- Koishi / Discord / Telegram / WeChat 适配器：0.6.18
+- Mirai 插件描述：0.6.18
+- `integrations/deepseek-harness`：0.6.18
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.18
+- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.18
+- `integrations/workbuddy`：0.6.18
+- `trae-plugin`：0.6.18
+- `manifest.json` / `AGENTS.md`：0.6.18
 
 ## 已知限制
 

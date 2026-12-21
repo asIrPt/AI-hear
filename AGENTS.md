@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.6.17**
+当前版本：**0.6.18**
 
 ## 0. 先决条件
 
@@ -138,11 +138,12 @@ node trae-plugin/setup.mjs
 node voice-input/voice-input.mjs gui                       # 打开设置窗口（也可双击 voice-input/voice-input.cmd）
 node voice-input/voice-input.mjs start                     # 后台启动（按配置）
 node voice-input/voice-input.mjs status
+node voice-input/voice-input.mjs toggle                    # 开始/结束录音（等同按热键）
 node voice-input/voice-input.mjs stop
 node voice-input/voice-input.mjs process <音频文件>         # 单独分析并保存录音，打印要插入的文本
 ```
 
-设置窗口里可以录制新热键（需含 Ctrl / Alt / Shift / Win，Esc 取消，默认 `Ctrl+Alt+Space`）、勾选插入内容（`[语音转写]` / `[语气分析]` / `[录音已保存：路径]`，至少一项）、选麦克风、最长录音秒数（默认 300）与是否自动粘贴；状态区可启动/停止宿主并打开录音目录。配置保存在 `<仓库>/.ai-hear/voice-config.json`（`hotkey` / `mic` / `maxSeconds` / `autoPaste` / `includeTranscript` / `includeProsody` / `includeSaved`），也可用 `config --set key=value` 查看修改，或 `apply --set key=value` 保存并重启宿主（失败自动回滚）。录制热键时设置窗口会暂时停掉宿主，避免旧热键触发录音。
+设置窗口里可以录制新热键（需含 Ctrl / Alt / Shift / Win，Esc 取消，默认 `Ctrl+Alt+Space`）、勾选插入内容（`[语音转写]` / `[语气分析]` / `[录音已保存：路径]`，至少一项）、选麦克风、最长录音秒数（默认 300）与是否自动粘贴；状态区可启动/停止宿主并打开录音目录；「快捷录音」按钮与热键等价，点一下开始、再点一下结束（宿主未运行时会自动启动），从窗口触发时结果粘贴到切回设置窗口前的那个窗口。配置保存在 `<仓库>/.ai-hear/voice-config.json`（`hotkey` / `mic` / `maxSeconds` / `autoPaste` / `includeTranscript` / `includeProsody` / `includeSaved`），也可用 `config --set key=value` 查看修改，或 `apply --set key=value` 保存并重启宿主（失败自动回滚）。录制热键时设置窗口会暂时停掉宿主，避免旧热键触发录音。
 
 按一次热键开始录音，再按一次结束：用 ffmpeg 录麦克风（默认自动选第一个输入设备），调用 Trae 插件同一套本地分析内核做语气分析（ASR 8790 负责转写与字词时间戳），录音存到 `<仓库>/.ai-hear/voice/voice-*.mp3`（ffmpeg 转 64k MP3，失败保留 WAV；默认保留 50 个 / 30 天，`AI_HEAR_VOICE_DIR` 可改目录）。开始提示音在 ffmpeg 真正开始采集后才响（约 0.8 秒；dshow 打开设备的前 0.4 秒是静音），听到提示音再开口可避免短录音丢开头；短于约 0.25 秒的误触会被忽略。短语音识别遇到字幕套话/提示词泄漏会无提示词重试，仍不可靠或平均置信度低于 0.30 时返回空文本（前端显示「未识别到语音内容」）。旧路径 `trae-plugin/voice/voice-input.mjs` 仍可用，会转发到 `voice-input/voice-input.mjs`。Trae 自带语音输入的默认快捷键在 Windows 上是 `Alt+V`，与默认热键不冲突，也可在 Trae 设置里关闭自带语音转写快捷键。完整使用说明与注意事项见 `voice-input/使用说明.md`。
 
@@ -219,7 +220,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.6.17","ffmpeg":true}
+{"ok":true,"version":"0.6.18","ffmpeg":true}
 ```
 
 ### HTTP 接口（不走 MCP 时）
@@ -231,7 +232,7 @@ node server.mjs
 {"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}
 ```
 
-返回 `{ "ok": true, "version": "0.6.17", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+返回 `{ "ok": true, "version": "0.6.18", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
 
 - **古文纠错（可选）**：`POST /analyze` 传 `classical: true`（或 `classicalCorrection: true`）时，歌词来自 ASR 的部分会交给 OpenAI 兼容 LLM 做保守校对（只改同音字/形近字/生僻字与专名，不改写不补写）；成功时 `result.lyrics.classicalCorrected = true`、`result.asr.correctedText` 为纠正后全文、`result.asr.classicalCorrection` 记录 `{requested, applied, provider, model, changedLines, totalLines, reason, error}`；未配置 LLM 或请求失败时 `applied: false` 并附原因，分析仍正常返回原始 ASR 文本。配置环境变量：`AI_HEAR_LLM_URL` / `AI_HEAR_LLM_API_KEY` / `AI_HEAR_LLM_MODEL`（也可用 `CLASSICAL_CORRECT_*`；未指定 URL 时按 `DEEPSEEK_API_KEY` → DeepSeek、`OPENAI_API_KEY` → OpenAI 推断）。命令行 `node integrations/server/analyze.mjs <文件> --asr --classical` 同样可用。
 - `POST /prosody`：**语音输入用**。可选 `title`（篇名，`classical: true` 时作为 LLM 上下文）与 `classical: true`：把 `asr.segments[].text` 交给 `correctClassicalLines`，成功后替换 `prosody.text`，并按纠错后文本与映射后的词级时间戳重算 `prosody.characters`、`speechRate`、`emphasis` 与外层 `text`，同时在响应顶层返回 `correctedText` 与 `classicalCorrection`（含 `applied`、`changedLines`、`changedChars`、`originalChars`、`changedRatio`、`reason`/`error`）；`asr.text` 保持原始识别。纠错护栏：改动字数占原文超过 45%，或任意一行去标点后长度变化超过 `max(2, 30%)`，设 `applied: false`、`correctedText: null` 并保留原文 `prosody.text` 与原始统计；未配置 LLM 时跳过并说明原因。具体口径：请求体与 `/analyze` 同构（`audioBase64` 或 `url`），返回 `{ ok, text, prosody, asr }`。口径是语音而不是音乐：语速（整段与发声段内分开给）、停顿次数/时长/最长一次、音高（中位、音域 5–95 分位、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词。**不报调性、和弦、情感标签**——那些构念在朗读上没有意义。帧参数固定为 hop 1024、音高上限 600 Hz、开子八度修正；停顿判据是「比语音电平（RMS 90 分位）低 20 dB、持续 ≥0.25 秒」，首尾空白不算停顿。时长低于约 10 秒时 `loudness.trend` 不可靠。语音输入本身就是人声，这一路向 ASR 发 `speech: true`，ASR 会跳过 Demucs 人声分离与 VAD（`/transcribe` 也接受 `speech: true` 或 `demucs: false`）——短录音经分轨/VAD 削弱后 Whisper 容易把中文听成英文套话；语音输入也不复用英文歌词提示词 `WHISPER_PROMPT`，默认中文用简体中文语音提示（`WHISPER_SPEECH_PROMPT` 可覆盖），否则英文提示会把中文语音转成英文译文。MCP 工具名为 `analyze_prosody`。
@@ -331,7 +332,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.6.17",
+  "version": "0.6.18",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -358,6 +359,6 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.6.17`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.6.18`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
 
 推进规则：新增构念 / 新层走 minor，修 bug 与补端点走 patch；**发布前不允许留已知降级构念**（某条构念在真实入口上永远不可比，等同没实现）。服务重启后 `/health` 的版本要与记录里的 `analyzedBy` 一致；`impl` 只代表关系层，不代表测量侧。
