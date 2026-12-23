@@ -115,9 +115,11 @@ function pitchStats(frames) {
   const high = percentile(midis, 0.95);
   const spread = Math.sqrt(midis.reduce((sum, value) => sum + (value - midi) ** 2, 0) / midis.length);
 
-  const half = Math.floor(midis.length / 2);
-  const firstHalf = median(midis.slice(0, half));
-  const secondHalf = median(midis.slice(half));
+  // 前后半段必须按时间顺序切分：midis 已按数值排序，只用于分位数/均值，
+  // 不能拿它切半，否则永远是在比较较小的一半和较大的一半，轮廓只会是上行/平稳。
+  const half = Math.floor(kept.length / 2);
+  const firstHalf = median(kept.slice(0, half).map((frame) => frame.midi));
+  const secondHalf = median(kept.slice(half).map((frame) => frame.midi));
   const contourDelta = firstHalf != null && secondHalf != null ? secondHalf - firstHalf : null;
 
   // 句尾看时间上的最后一段，不是数值上最高的那几个音

@@ -31,7 +31,7 @@ const PACKAGE_NAME = '@local/ai-hear-speech';
 const VOICE_BUNDLE = '@deepseek-ai/dsh-experimental-voice-input-bundle';
 const PROVIDER_ID = 'ai-hear';
 const ENDPOINT = 'http://127.0.0.1:8787/prosody';
-const VERSION = '0.6.18';
+const VERSION = '0.6.19';
 
 function parseArgs(argv) {
   const args = { _: [] };
