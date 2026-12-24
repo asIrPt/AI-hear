@@ -24,7 +24,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_DIR = path.join(HERE, 'plugin');
 const PACKAGE_NAME = '@local/ai-hear-mcp';
 const BUNDLE_ID = 'ai-hear-mcp';
-const VERSION = '0.6.19';
+const VERSION = '0.6.20';
 
 function parseArgs(argv) {
   const args = { _: [] };

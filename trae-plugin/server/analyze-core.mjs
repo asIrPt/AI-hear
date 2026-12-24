@@ -52,25 +52,29 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.6.19 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.6.20 (+https://github.com/asIrPt/ai-hear)';
 /**
  * 歌词源顺序。每个源都可以单独关掉——这类接口随时会加登录或改签名，
- * 坏一个不该拖垮整条取词链。默认 LRCLIB（无鉴权、结构稳定）+ 网易云（中文覆盖好）。
+ * 坏一个不该拖垮整条取词链。默认 LRCLIB（无鉴权、结构稳定）+ 网易云 + QQ 音乐（中文覆盖好）。
  */
-const LYRICS_PROVIDERS = String(process.env.LYRICS_PROVIDERS || 'lrclib,netease')
+const LYRICS_PROVIDERS = String(process.env.LYRICS_PROVIDERS || 'lrclib,netease,qq')
   .toLowerCase()
   .split(',')
   .map((item) => item.trim())
   .filter(Boolean);
 const NETEASE_ENABLED = LYRICS_PROVIDERS.includes('netease');
+const QQ_ENABLED = LYRICS_PROVIDERS.includes('qq');
 /** 可以指向自建反代，绕开地区/频率限制 */
 const NETEASE_HOST = process.env.NETEASE_HOST || 'https://music.163.com';
 const NETEASE_TIMEOUT_MS = Number(process.env.NETEASE_TIMEOUT_MS) || 5000;
+/** QQ 音乐公开网页接口（搜索 + 歌词），一般无需登录；风控时返回空，由调用方跳过 */
+const QQ_MUSIC_HOST = process.env.QQ_MUSIC_HOST || 'https://c.y.qq.com';
+const QQ_MUSIC_TIMEOUT_MS = Number(process.env.QQ_MUSIC_TIMEOUT_MS) || 5000;
 /**
  * 平台版本常有前奏裁切/尾部淡出，同一首歌在不同平台能差几秒；
  * 超过 5 秒多半是同名不同版本，宁可不用。
  */
-const NETEASE_DURATION_TOLERANCE_SEC = 5;
+const LYRICS_DURATION_TOLERANCE_SEC = 5;
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -1069,11 +1073,11 @@ async function getNeteaseLyric(id) {
 }
 
 /**
- * 网易云候选匹配。歌名要对上、时长差 ≤ 5 秒；
+ * 歌词库候选匹配（网易云 / QQ 音乐共用）。歌名要对上、时长差 ≤ 5 秒；
  * 歌手对不上时，只有「歌手只是从标题猜出来的」才允许兜底，调用方明确给了歌手就一律不兜底。
  * 任何一条不满足都返回 null —— 宁可回落到 ASR，也不要把别人的词贴上去。
  */
-function pickNeteaseSong(songs, titleCandidates, artistName, durationSec, strictArtist) {
+function pickLyricsSong(songs, titleCandidates, artistName, durationSec, strictArtist) {
   const targets = titleCandidates.map((item) => normalizeTitle(item)).filter(Boolean);
   if (!targets.length) return null;
   const artistKey = normalizeTitle(artistName);
@@ -1087,7 +1091,7 @@ function pickNeteaseSong(songs, titleCandidates, artistName, durationSec, strict
     if (!titleOk) continue;
     const songDuration = song.durationMs / 1000;
     const durationKnown = durationSec > 0 && songDuration > 0;
-    if (durationKnown && Math.abs(songDuration - durationSec) > NETEASE_DURATION_TOLERANCE_SEC) {
+    if (durationKnown && Math.abs(songDuration - durationSec) > LYRICS_DURATION_TOLERANCE_SEC) {
       continue;
     }
     const artistOk = artistKey
@@ -1124,7 +1128,7 @@ async function lookupNeteaseLyrics(trackName, artistName, durationSec) {
       // 超时/风控是整条链路的事，换关键词重试只是把时间再耗一遍
       break;
     }
-    const song = pickNeteaseSong(songs, candidates, artistKey, durationSec, strictArtist);
+    const song = pickLyricsSong(songs, candidates, artistKey, durationSec, strictArtist);
     if (!song) continue;
     let lrc = '';
     try {
@@ -1135,6 +1139,94 @@ async function lookupNeteaseLyrics(trackName, artistName, durationSec) {
     if (!lrc) continue;
     return {
       provider: 'netease',
+      id: song.id,
+      title: song.name,
+      artist: song.artists.join('/'),
+      album: song.album,
+      duration: Math.round((song.durationMs / 1000) * 10) / 10,
+      durationDiffSec:
+        durationSec > 0 && song.durationMs > 0
+          ? Math.round(Math.abs(song.durationMs / 1000 - durationSec) * 10) / 10
+          : null,
+      lrc,
+    };
+  }
+  return null;
+}
+
+const QQ_MUSIC_HEADERS = {
+  'user-agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36',
+  referer: 'https://y.qq.com/',
+  accept: 'application/json, text/plain, */*',
+};
+
+const QQ_LYRIC_HEADERS = {
+  ...QQ_MUSIC_HEADERS,
+  referer: 'https://y.qq.com/portal/player.html',
+};
+
+async function searchQqSongs(query) {
+  const url =
+    `${QQ_MUSIC_HOST}/soso/fcgi-bin/client_search_cp?w=${encodeURIComponent(query)}` +
+    '&format=json&p=1&n=8&cr=1&new_json=1';
+  const data = await fetchJsonWithHeaders(url, QQ_MUSIC_HEADERS, QQ_MUSIC_TIMEOUT_MS);
+  const songs =
+    data && data.data && data.data.song && Array.isArray(data.data.song.list) ? data.data.song.list : [];
+  return songs
+    .map((song) => ({
+      id: String(song.mid || song.songmid || ''),
+      name: String(song.name || song.songname || ''),
+      artists: (Array.isArray(song.singer) ? song.singer : []).map((item) => String(item.name || '')),
+      durationMs: (Number(song.interval) || 0) * 1000,
+      album: song.album ? String(song.album.name || '') : null,
+    }))
+    .filter((song) => song.id && song.name);
+}
+
+/** 只接受带时间轴的歌词；QQ 音乐部分歌曲只给纯文本或需要会员，这时返回空串跳过 */
+async function getQqLyric(mid) {
+  const url =
+    `${QQ_MUSIC_HOST}/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${encodeURIComponent(mid)}` +
+    '&format=json&nobase64=1&g_tk=5381';
+  const data = await fetchJsonWithHeaders(url, QQ_LYRIC_HEADERS, QQ_MUSIC_TIMEOUT_MS);
+  const lyric = data && typeof data.lyric === 'string' ? data.lyric : '';
+  return /\[\d{1,2}:\d{2}/.test(lyric) ? lyric : '';
+}
+
+/** QQ 音乐：搜索 → 取 LRC，命中返回与 LRCLIB 同形状的记录 */
+async function lookupQqLyrics(trackName, artistName, durationSec) {
+  const parsed = parseTitleCandidates(trackName);
+  const candidates = parsed.titles.length ? parsed.titles : [String(trackName || '').trim()].filter(Boolean);
+  if (!candidates.length) return null;
+  // QQ 音乐上独立音乐/搬运歌曲的歌手名常和视频作者不一致（写成上传者或别名），
+  // 所以 QQ 源允许兜底：有歌手匹配的候选优先，没有时接受「歌名 + 时长」都对得上的候选。
+  const artistKey = artistName || parsed.artist;
+  const strictArtist = false;
+
+  const queries = [];
+  if (artistKey) queries.push(`${artistKey} ${candidates[0]}`);
+  for (const candidate of candidates.slice(0, 2)) queries.push(candidate);
+
+  for (const query of [...new Set(queries)]) {
+    let songs = [];
+    try {
+      songs = await searchQqSongs(query);
+    } catch {
+      // 超时/风控是整条链路的事，换关键词重试只是把时间再耗一遍
+      break;
+    }
+    const song = pickLyricsSong(songs, candidates, artistKey, durationSec, strictArtist);
+    if (!song) continue;
+    let lrc = '';
+    try {
+      lrc = await getQqLyric(song.id);
+    } catch {
+      continue;
+    }
+    if (!lrc) continue;
+    return {
+      provider: 'qq',
       id: song.id,
       title: song.name,
       artist: song.artists.join('/'),
@@ -1175,6 +1267,9 @@ export async function lookupLyrics({ title, artist, filename, duration } = {}) {
   }
   if (!found && NETEASE_ENABLED) {
     found = await lookupNeteaseLyrics(trackName, artistName, durationSec).catch(() => null);
+  }
+  if (!found && QQ_ENABLED) {
+    found = await lookupQqLyrics(trackName, artistName, durationSec).catch(() => null);
   }
   return found;
 }
@@ -1342,7 +1437,7 @@ export async function analyzeBuffer({
         if (found && found.lrc) {
           alignment = alignLyrics(analysis, parseLRC(found.lrc));
           if (alignment) {
-            // 来源要如实写：LRCLIB 和网易云是两回事，出错时能立刻分辨是谁给的词
+            // 来源要如实写：LRCLIB、网易云和 QQ 音乐是几回事，出错时能立刻分辨是谁给的词
             alignment.source = found.provider || 'lrclib';
             alignment.lookup = {
               provider: found.provider,
@@ -1644,6 +1739,8 @@ function buildText(result) {
           ? '在线歌词库（LRCLIB）'
           : result.lyrics.source === 'netease'
             ? '网易云歌词'
+            : result.lyrics.source === 'qq'
+              ? 'QQ 音乐歌词'
             : result.lyrics.source === 'subtitles'
               ? '视频字幕轨'
               : result.lyrics.source === 'description'

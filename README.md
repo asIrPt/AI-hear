@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.6.19**
+> 当前版本：**0.6.20**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -43,7 +43,7 @@ ai-hear/
 ├─ voice-input/             # 独立的本机热键语音输入（设置窗口 + 宿主，不绑定 Trae）
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.6.19）
+├─ VERSION                  # 仓库版本（0.6.20）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -170,7 +170,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 | `LYRICS_LOOKUP_TIMEOUT_MS` | 歌词库请求超时，默认 `6000` |
 | `ASR_LOW_CONFIDENCE` | 低置信度阈值，默认 `0.85`（0–1） |
 
-没有 LRC 时，分析服务会先按「歌手 - 歌名」查找在线歌词库（LRCLIB，中文曲再查网易云）；命中就直接使用带时间轴的准确歌词，找不到或超时才回退到本地 ASR。只需要歌名和歌手，不会上传音频。文件名本身也是来源，例如 `周杰伦 - 晴天.mp3`。
+没有 LRC 时，分析服务会先按「歌手 - 歌名」查找在线歌词库（LRCLIB，中文曲再查网易云、QQ 音乐）；命中就直接使用带时间轴的准确歌词，找不到或超时才回退到本地 ASR。只需要歌名和歌手，不会上传音频。文件名本身也是来源，例如 `周杰伦 - 晴天.mp3`。
 
 分析服务默认读取 `ASR_URL=http://127.0.0.1:8790/transcribe`。所有 bot 和 MCP 插件默认发送 `asr: true`：没有 LRC 时先查歌词库，再自动识别歌词，并按句对齐旋律、和弦和响度。
 
@@ -439,7 +439,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.6.19","ffmpeg":true}
+{"ok":true,"version":"0.6.20","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -480,7 +480,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.6.19","ffmpeg":true}
+{"ok":true,"version":"0.6.20","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -564,15 +564,17 @@ curl -s http://127.0.0.1:8787/analyze -H 'content-type: application/json' \
 | `YT_DLP` | 自动探测 | yt-dlp 可执行文件路径 |
 | `AI_HEAR_ALLOW_PRIVATE_URL` | 未设置 | 设为 `1` 才允许抓本机/内网地址（默认拒绝，防 SSRF；字面主机名、DNS 解析结果、以及每一次跳转都会校验，跳转自己跟而不是交给 fetch 自动跟随） |
 
-歌词的取用顺序是：`lrc` 参数 → **视频自带的人工字幕轨**（文本与时间轴都现成，`lyrics.source = "subtitles"`）→ 在线歌词库（LRCLIB → 网易云，`lyrics.source = "lrclib"` / `"netease"`）→ 视频简介里的歌词（文字取自简介，时间轴由 ASR 配，`lyrics.source = "description"`）→ ASR 全文识别。抓链接时用 `yt-dlp --write-subs` 只取人工字幕，不取平台自动字幕（那也是 ASR 产物，不比本地识别强）。
+歌词的取用顺序是：`lrc` 参数 → **视频自带的人工字幕轨**（文本与时间轴都现成，`lyrics.source = "subtitles"`）→ 在线歌词库（LRCLIB → 网易云 → QQ 音乐，`lyrics.source = "lrclib"` / `"netease"` / `"qq"`）→ 视频简介里的歌词（文字取自简介，时间轴由 ASR 配，`lyrics.source = "description"`）→ ASR 全文识别。抓链接时用 `yt-dlp --write-subs` 只取人工字幕，不取平台自动字幕（那也是 ASR 产物，不比本地识别强）。
 
-在线歌词库的匹配是硬性的：歌名归一化后相等或互为包含、**时长差 ≤ 5 秒**（平台版本常有前奏裁切），歌手则只有调用方明确给了才算硬条件——歌手对不上就换下一个源，宁可走 ASR 也不错配。平台标题会先清洗：优先取《》里的内容当歌名，去掉【】、括号副标题和"官方 MV / 高音质 / 无损 / 4K Hi-Res"这类尾巴，超长的候选（标题里塞的歌词）直接丢弃；下划线、竖线常被当成「歌名_歌手」的分隔，拆开后既是候选歌名，也给一个歌手猜测，猜出来的歌手只用于优选、不会因此废掉整首。视频的投稿人（uploader）不当作歌手——B 站搬运号、YouTube Topic 频道都对不上。只发送歌名、歌手和时长，不上传音频。
+在线歌词库的匹配是硬性的：歌名归一化后相等或互为包含、**时长差 ≤ 5 秒**（平台版本常有前奏裁切），歌手则只有调用方明确给了才算硬条件——歌手对不上就换下一个源，宁可走 ASR 也不错配。例外是 QQ 音乐源：独立音乐/搬运歌曲的歌手名常写成上传者或别名，歌手对不上但歌名与时长都对得上时允许兜底采用。平台标题会先清洗：优先取《》里的内容当歌名，去掉【】、括号副标题和"官方 MV / 高音质 / 无损 / 4K Hi-Res"这类尾巴，超长的候选（标题里塞的歌词）直接丢弃；下划线、竖线常被当成「歌名_歌手」的分隔，拆开后既是候选歌名，也给一个歌手猜测，猜出来的歌手只用于优选、不会因此废掉整首。视频的投稿人（uploader）不当作歌手——B 站搬运号、YouTube Topic 频道都对不上。只发送歌名、歌手和时长，不上传音频。
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `LYRICS_PROVIDERS` | `lrclib,netease` | 歌词源顺序，留空或去掉某项即可关闭（这类接口会随时加登录/改签名，坏一个不该拖垮整条链） |
+| `LYRICS_PROVIDERS` | `lrclib,netease,qq` | 歌词源顺序，留空或去掉某项即可关闭（这类接口会随时加登录/改签名，坏一个不该拖垮整条链） |
 | `NETEASE_HOST` | `https://music.163.com` | 可指向自建反代，绕开地区或频率限制 |
 | `NETEASE_TIMEOUT_MS` | `5000` | 网易云单次请求超时 |
+| `QQ_MUSIC_HOST` | `https://c.y.qq.com` | QQ 音乐网页接口地址，可指向自建反代 |
+| `QQ_MUSIC_TIMEOUT_MS` | `5000` | QQ 音乐单次请求超时 |
 
 ### `POST /prosody`（语气分析）
 
@@ -590,7 +592,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 ```json
 {
   "ok": true,
-  "version": "0.6.19",
+  "version": "0.6.20",
   "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
   "correctedText": null,
   "classicalCorrection": null,
@@ -887,19 +889,19 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.6.19**，见根目录 `VERSION`。
+当前仓库版本 **0.6.20**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.6.19
-- `integrations/server/package.json`：0.6.19
-- `integrations/asr`：0.6.19
-- Koishi / Discord / Telegram / WeChat 适配器：0.6.19
-- Mirai 插件描述：0.6.19
-- `integrations/deepseek-harness`：0.6.19
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.19
-- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.19
-- `integrations/workbuddy`：0.6.19
-- `trae-plugin`：0.6.19
-- `manifest.json` / `AGENTS.md`：0.6.19
+- `package.json`（分析内核）：0.6.20
+- `integrations/server/package.json`：0.6.20
+- `integrations/asr`：0.6.20
+- Koishi / Discord / Telegram / WeChat 适配器：0.6.20
+- Mirai 插件描述：0.6.20
+- `integrations/deepseek-harness`：0.6.20
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.20
+- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.20
+- `integrations/workbuddy`：0.6.20
+- `trae-plugin`：0.6.20
+- `manifest.json` / `AGENTS.md`：0.6.20
 
 ## 已知限制
 

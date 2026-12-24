@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.6.19**
+当前版本：**0.6.20**
 
 ## 0. 先决条件
 
@@ -55,7 +55,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 
 `POST /vocal` 用 Demucs 分离人声轨并返回 16k 单声道 WAV 的 Base64；分析服务在 `vocal: true` 时调用它，输出性别、音域、平均音高、颤音、气声与演唱情感，并按 10 秒窗口给出音区时间线（低音区 / 中音区 / 高音区 / 双音区交替），`VOCAL_WINDOW_SEC` 可调窗口。**性别是整条轨的属性，只判一次**：看音区 5% 分位（稳定唱到的最低音）——< 150 Hz 判男声、> 195 Hz 判女声、150–195 Hz 为两性重叠区一律输出“中性/未定”；双音区交替覆盖过半窗口时也判未定。音区边界用音名锚点 A3 = 220 Hz、A4 = 440 Hz，不随曲目移动。“双音区交替”只描述有两个高度在来回切换，不声称两个人——基频分不出对唱与旋律往返。分位点、阈值、边界登记在 `integrations/server/vocal-construct.mjs` 的构念表里，`rev` 随结果输出（`genderEvidence.profileRev`），改数字必须升 rev。音高稳定段（±50 音分内保持 ≥0.3 秒）占比不到一半时判为**说唱/念白**：音区时间线与声部结论都不输出，只给 `style: "说唱/念白"` 与原因——说唱没有持续音，音高轨迹由辅音和鼓点串音主导，按音区判性别必然错。结论带 `genderEvidence` 便于核对。判断“这条轨有没有人声”用 `voicedShare`（`genderEvidence.voicedShare`）：**分母只数发声帧**，静音帧不参与音高检测也不进分母——用全曲帧数当分母等于拿“素材里有多少停顿”否证人声，3 秒语音和前奏很长的歌都会被误判成没有人声（`rev2` 修的就是这个）。纯音乐会被判定为“未检测到明显人声”。分离出的人声轨还会按 10 秒窗自己做一次乐器分类（`stemInstruments`）：若多数窗口被判成弦乐/管乐/钢琴等持续音乐器、且没有歌声类标签，则输出 `未检测到明显人声（人声轨更像弦乐）` 并附 `likelyInstrument`——独奏弦乐会被 Demucs 收进 vocals，只按音高会被读成女声。识别到清唱（人声能量长期占主导）时会跳过乐器结论并直接用原音频分析；`vocal_source=mix|original` 可强制来源。`VOCAL_URL` 可改地址，`DEMUCS=0` 会关闭。
 
-Whisper 后端首次安装 PyTorch（约 2.7GB）并下载 `large-v3-turbo`（约 1.6GB），同时预下载 Demucs 权重（`htdemucs` 约 80MB、`htdemucs_6s` 约 52MB，缓存在 `~/.cache/torch/hub/checkpoints`）；CUDA 不可用时自动回退 CPU。默认自动检测语言（`WHISPER_LANGUAGE=auto`），也可指定 `zh` / `en` / `ja` 等；另有 `ASR_BACKEND`、`WHISPER_MODEL`、`WHISPER_DEVICE`、`WHISPER_PROMPT`、`WHISPER_CONDITION=0`、`DEMUCS=0`、`ASR_LOW_CONFIDENCE`。没有 LRC 时会先按文件名（歌手 - 歌名）查在线歌词库（LRCLIB，中文曲再查网易云），命中就用准确歌词，找不到再走 ASR；可用 `LYRICS_LOOKUP=0` 关闭，只发送歌名/歌手，不上传音频。ASR 结果低于阈值的句子末尾会标 `（?）`，摘要里显示“疑似听错”。唱歌识别仍建议人工校对；已有 LRC 时直接传 LRC 更准。
+Whisper 后端首次安装 PyTorch（约 2.7GB）并下载 `large-v3-turbo`（约 1.6GB），同时预下载 Demucs 权重（`htdemucs` 约 80MB、`htdemucs_6s` 约 52MB，缓存在 `~/.cache/torch/hub/checkpoints`）；CUDA 不可用时自动回退 CPU。默认自动检测语言（`WHISPER_LANGUAGE=auto`），也可指定 `zh` / `en` / `ja` 等；另有 `ASR_BACKEND`、`WHISPER_MODEL`、`WHISPER_DEVICE`、`WHISPER_PROMPT`、`WHISPER_CONDITION=0`、`DEMUCS=0`、`ASR_LOW_CONFIDENCE`。没有 LRC 时会先按文件名（歌手 - 歌名）查在线歌词库（LRCLIB，中文曲再查网易云、QQ 音乐），命中就用准确歌词，找不到再走 ASR；可用 `LYRICS_LOOKUP=0` 关闭，只发送歌名/歌手，不上传音频。ASR 结果低于阈值的句子末尾会标 `（?）`，摘要里显示“疑似听错”。唱歌识别仍建议人工校对；已有 LRC 时直接传 LRC 更准。
 
 ### DeepSeek Harness（dsh）
 
@@ -220,19 +220,19 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.6.19","ffmpeg":true}
+{"ok":true,"version":"0.6.20","ffmpeg":true}
 ```
 
 ### HTTP 接口（不走 MCP 时）
 
-- `POST /analyze`：分析单个文件，`detail` 为 `full` / `compact` / `minimal`；`full` 与 `compact` 都带 `windows` 逐窗时间线。也可以不传 `audioBase64` 改传 `url`（直链或平台页面，页面需 yt-dlp），由服务端抓取后分析，响应多一个 `source` 说明走的是 `direct` 还是 `yt-dlp`，以及有没有拿到视频简介。歌词取用顺序：`lrc` 参数 → **视频人工字幕轨**（`yt-dlp --write-subs`，只取人工字幕，不算平台自动字幕；`lyrics.source = "subtitles"`）→ 在线歌词库（LRCLIB → 网易云，`source = "lrclib"` / `"netease"`）→ **视频简介里贴的歌词**（文字取自简介，时间轴由 ASR 配，`source = "description"`）→ ASR 全文识别。在线库匹配是硬性的：歌名归一化相等或互为包含、时长差 ≤ 5 秒，歌手只在调用方明确给出时才算硬条件（对不上就换源，猜测出来的歌手只用于优选），否则静默回落（宁可 ASR 也不错配）。平台标题会先清洗（取《》内文本、去【】与"官方 MV/高音质/4K Hi-Res"尾巴、按 `歌名_歌手` 拆分、丢弃超长候选），视频投稿人不当歌手。`LYRICS_PROVIDERS` 控制源顺序（默认 `lrclib,netease`），`NETEASE_HOST` 可指向自建反代。硬字幕（烧在画面里的字）不做 OCR。
+- `POST /analyze`：分析单个文件，`detail` 为 `full` / `compact` / `minimal`；`full` 与 `compact` 都带 `windows` 逐窗时间线。也可以不传 `audioBase64` 改传 `url`（直链或平台页面，页面需 yt-dlp），由服务端抓取后分析，响应多一个 `source` 说明走的是 `direct` 还是 `yt-dlp`，以及有没有拿到视频简介。歌词取用顺序：`lrc` 参数 → **视频人工字幕轨**（`yt-dlp --write-subs`，只取人工字幕，不算平台自动字幕；`lyrics.source = "subtitles"`）→ 在线歌词库（LRCLIB → 网易云 → QQ 音乐，`source = "lrclib"` / `"netease"` / `"qq"`）→ **视频简介里贴的歌词**（文字取自简介，时间轴由 ASR 配，`source = "description"`）→ ASR 全文识别。在线库匹配是硬性的：歌名归一化相等或互为包含、时长差 ≤ 5 秒，歌手只在调用方明确给出时才算硬条件（对不上就换源，猜测出来的歌手只用于优选），否则静默回落（宁可 ASR 也不错配）；QQ 音乐源例外，歌手对不上但歌名+时长匹配时允许兜底（QQ 上独立音乐/搬运歌曲的歌手名常与视频作者不一致）。平台标题会先清洗（取《》内文本、去【】与"官方 MV/高音质/4K Hi-Res"尾巴、按 `歌名_歌手` 拆分、丢弃超长候选），视频投稿人不当歌手。`LYRICS_PROVIDERS` 控制源顺序（默认 `lrclib,netease,qq`），`NETEASE_HOST` / `QQ_MUSIC_HOST` 可指向自建反代，`QQ_MUSIC_TIMEOUT_MS` 调 QQ 超时。硬字幕（烧在画面里的字）不做 OCR。
 - 传 `url` 时先看返回的 `content-type`：`text/html` 一律当页面交给 yt-dlp（哪怕 URL 以 `.mp3` 结尾，登录页/失效页就长这样）。SSRF 校验覆盖字面主机名、DNS 解析结果和每一次跳转（跳转自己跟，不用 fetch 自动跟随），要抓本机/内网必须显式设 `AI_HEAR_ALLOW_PRIVATE_URL=1`。
 - `POST /compare`：只比测量量，不跑 ASR / 分轨，不产出情感或标签。
 ```json
 {"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}
 ```
 
-返回 `{ "ok": true, "version": "0.6.19", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+返回 `{ "ok": true, "version": "0.6.20", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
 
 - **古文纠错（可选）**：`POST /analyze` 传 `classical: true`（或 `classicalCorrection: true`）时，歌词来自 ASR 的部分会交给 OpenAI 兼容 LLM 做保守校对（只改同音字/形近字/生僻字与专名，不改写不补写）；成功时 `result.lyrics.classicalCorrected = true`、`result.asr.correctedText` 为纠正后全文、`result.asr.classicalCorrection` 记录 `{requested, applied, provider, model, changedLines, totalLines, reason, error}`；未配置 LLM 或请求失败时 `applied: false` 并附原因，分析仍正常返回原始 ASR 文本。配置环境变量：`AI_HEAR_LLM_URL` / `AI_HEAR_LLM_API_KEY` / `AI_HEAR_LLM_MODEL`（也可用 `CLASSICAL_CORRECT_*`；未指定 URL 时按 `DEEPSEEK_API_KEY` → DeepSeek、`OPENAI_API_KEY` → OpenAI 推断）。命令行 `node integrations/server/analyze.mjs <文件> --asr --classical` 同样可用。
 - `POST /prosody`：**语音输入用**。可选 `title`（篇名，`classical: true` 时作为 LLM 上下文）与 `classical: true`：把 `asr.segments[].text` 交给 `correctClassicalLines`，成功后替换 `prosody.text`，并按纠错后文本与映射后的词级时间戳重算 `prosody.characters`、`speechRate`、`emphasis` 与外层 `text`，同时在响应顶层返回 `correctedText` 与 `classicalCorrection`（含 `applied`、`changedLines`、`changedChars`、`originalChars`、`changedRatio`、`reason`/`error`）；`asr.text` 保持原始识别。纠错护栏：改动字数占原文超过 45%，或任意一行去标点后长度变化超过 `max(2, 30%)`，设 `applied: false`、`correctedText: null` 并保留原文 `prosody.text` 与原始统计；未配置 LLM 时跳过并说明原因。具体口径：请求体与 `/analyze` 同构（`audioBase64` 或 `url`），返回 `{ ok, text, prosody, asr }`。口径是语音而不是音乐：语速（整段与发声段内分开给）、停顿次数/时长/最长一次、音高（中位、音域 5–95 分位、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词。**不报调性、和弦、情感标签**——那些构念在朗读上没有意义。帧参数固定为 hop 1024、音高上限 600 Hz、开子八度修正；停顿判据是「比语音电平（RMS 90 分位）低 20 dB、持续 ≥0.25 秒」，首尾空白不算停顿。时长低于约 10 秒时 `loudness.trend` 不可靠。语音输入本身就是人声，这一路向 ASR 发 `speech: true`，ASR 会跳过 Demucs 人声分离与 VAD（`/transcribe` 也接受 `speech: true` 或 `demucs: false`）——短录音经分轨/VAD 削弱后 Whisper 容易把中文听成英文套话；语音输入也不复用英文歌词提示词 `WHISPER_PROMPT`，默认中文用简体中文语音提示（`WHISPER_SPEECH_PROMPT` 可覆盖），否则英文提示会把中文语音转成英文译文。MCP 工具名为 `analyze_prosody`。
@@ -332,7 +332,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.6.19",
+  "version": "0.6.20",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -359,6 +359,6 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.6.19`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.6.20`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
 
 推进规则：新增构念 / 新层走 minor，修 bug 与补端点走 patch；**发布前不允许留已知降级构念**（某条构念在真实入口上永远不可比，等同没实现）。服务重启后 `/health` 的版本要与记录里的 `analyzedBy` 一致；`impl` 只代表关系层，不代表测量侧。

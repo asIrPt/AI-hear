@@ -71,7 +71,7 @@ Returns version, ffmpeg availability and Node version. Call this first if analys
 - If `ffmpeg` is false, only WAV/SILK are available; ask the user to install ffmpeg or convert the file.
 - If `asr.error` is present, tell the user the ASR service is unavailable and present the music analysis without lyrics.
 - ASR lyrics are approximate; do not present them as exact lyrics. Lines ending with `（?）` are low-confidence and should be flagged for proofreading.
-- If `lyrics.source` is `lrclib` or `netease`, the lyrics come from an online lyrics library and are exact; timing is still estimated by alignment.
+- If `lyrics.source` is `lrclib`, `netease` or `qq`, the lyrics come from an online lyrics library and are exact; timing is still estimated by alignment.
 - Emotional labels are heuristic and should be presented as such.
 - Do not send the user’s audio anywhere; analysis is local.
 - Remember: **这不是工作，就是一个享受的过程** — relax, stay curious, and share the listening experience.
