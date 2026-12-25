@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.7.1**
+> 当前版本：**0.7.2**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -21,7 +21,7 @@
 - **和声走向**：和弦识别、罗马数字进行（如 `I → V → vi → IV`）、调内/变化音比例
 - **节奏与力度**：BPM、起音密度、节奏规整度、渐强/渐弱
 - **情感推断**：愉悦度、唤醒度、紧张度、温暖度，以及欢快明亮/温柔抒情/忧郁感伤等倾向；头名与次名差距小于 8 分时视为并列，文本里同时给出两个标签（`ambiguous=true`）
-- **噪声门控**：频谱平坦度高、几乎没有稳定音高且调性置信度低（或没有音高/谐波、调性置信度低）时，结果标 `noise.detected = true`（`label: "非音乐/噪声"`，附平坦度、有声帧占比、调性置信度）；摘要不再输出硬算的调性/速度/情感/乐器标签，只保留音色与频谱走势，并且会短路在线歌词查询与 ASR（避免 Whisper 在噪声上编词后被写进歌词摘要）。已知边界：极窄带/紫噪声或带明显音调峰的合成噪声可能不触发门控，结果仍只作参考
+- **噪声门控**：频谱平坦度高、几乎没有稳定音高且调性置信度低（或没有音高/谐波、调性置信度低）时，结果标 `noise.detected = true`（`label: "非音乐/噪声"`，附平坦度、有声帧占比、调性置信度）；摘要不再输出硬算的调性/速度/情感/乐器标签，只保留音色与频谱走势，并且会短路在线歌词查询与 ASR（避免 Whisper 在噪声上编词后被写进歌词摘要）；调用方显式传入的 `lrc` 会保留，不因噪声门控被清空。已知边界：极窄带/紫噪声或带明显音调峰的合成噪声可能不触发门控，结果仍只作参考
 - **环境声/声音事件**：把 AudioSet 里的非乐器标签归为中文事件（电钻、脚步、狗叫、车流、鸟叫、猫叫、雨声、雷声、风声、水声、警报、掌声、咳嗽、键盘、风扇/空调、钟声、敲击、虫鸣、动物），在摘要输出「声音事件」「声音事件时间线」，结构化字段为 `instruments.events` 与 `instrumentTimeline[].events`；只有组内最佳标签进入原始 top2 才采用，避免白噪声被 `Waterfall` 误标成水声；阈值可用 `SOUND_EVENT_MIN_SCORE` 调整（默认 0.05）
 - **极短素材**：时长不足 8 秒（4 小节 4/4 拍 @ 120 BPM，约一个乐句）时，结果里多一个 `shortClip` 字段与一句说明——调性靠和弦统计、情绪靠音色与节奏统计，短于一个乐句这些量都还在但没有统计意义，只标注、不屏蔽
 - **歌词对齐**：解析 LRC，逐句对齐旋律、和弦、响度
@@ -46,7 +46,7 @@ ai-hear/
 ├─ voice-input/             # 独立的本机热键语音输入（设置窗口 + 宿主，不绑定 Trae）
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.7.1）
+├─ VERSION                  # 仓库版本（0.7.2）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -137,7 +137,7 @@ node integrations/asr/setup.mjs --start
 node integrations/asr/setup.mjs --backend whisper --start --restart
 ```
 
-安装器会创建 Python venv、安装依赖并下载模型，然后在 `http://127.0.0.1:8790` 启动 ASR 服务。Whisper 后端首次会安装 CUDA 版 PyTorch（约 2.7GB），并下载 `large-v3-turbo`（约 1.6GB）；Demucs 权重（`htdemucs` 约 80MB、`htdemucs_6s` 约 52MB）也会在这一步预下载到 `~/.cache/torch/hub/checkpoints`，不再等到第一次分离时才拉。Whisper 依赖清单还包含 `speechbrain` 与 `torchaudio`，用于音色记忆的 ECAPA 声纹模型；首次提取声纹时会下载 `speechbrain/spkrec-ecapa-voxceleb`（约 80MB）到 `~/.cache/ai-hear/speaker/ecapa-voxceleb`。显存不足或 CUDA 不可用时自动回退 CPU。乐器时间线会额外下载 AudioSet AST 模型（约 350MB）。只用 Vosk 后端时若需要音色记忆，需自行在该 venv 安装 `speechbrain torch torchaudio`（或改用 Whisper 后端）；`SPEAKER=0` 可关闭声纹功能。
+安装器会创建 Python venv、安装依赖并下载模型，然后在 `http://127.0.0.1:8790` 启动 ASR 服务。Whisper 后端首次会安装 CUDA 版 PyTorch（约 2.7GB），并下载 `large-v3-turbo`（约 1.6GB）；Demucs 权重（`htdemucs` 约 80MB、`htdemucs_6s` 约 52MB）也会在这一步预下载到 `~/.cache/torch/hub/checkpoints`，不再等到第一次分离时才拉。Whisper 依赖清单还包含 `speechbrain` 与 `torchaudio`，用于音色记忆的 ECAPA 声纹模型；首次提取声纹时会下载 `speechbrain/spkrec-ecapa-voxceleb`（约 80MB）到 `~/.cache/ai-hear/speaker/ecapa-voxceleb`。显存不足或 CUDA 不可用时自动回退 CPU。乐器时间线会额外下载 AudioSet AST 模型（约 350MB）。只用 Vosk 后端时 `requirements.txt` 仍保持轻量（只有 vosk），声纹默认关闭、`/speaker/embedding` 返回 503 和明确提示，不会 500；需要音色记忆时在 venv 里装 `speechbrain torch torchaudio`（装了会自动启用，或显式 `SPEAKER=1`），或改用 Whisper 后端；`SPEAKER=0` 可关闭声纹功能。
 
 - `GET /health`：检查后端、模型、设备、乐器模型、声纹模型加载状态
 - `POST /transcribe`：音频 Base64 → 带时间戳的识别段落；可选 `language`（`zh` / `en`…）、`speech: true` 或 `demucs: false`（跳过 Demucs 人声分离与 VAD，语音输入用）
@@ -443,7 +443,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.7.1","ffmpeg":true}
+{"ok":true,"version":"0.7.2","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -484,7 +484,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.7.1","ffmpeg":true}
+{"ok":true,"version":"0.7.2","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -596,7 +596,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 ```json
 {
   "ok": true,
-  "version": "0.7.1",
+  "version": "0.7.2",
   "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
   "correctedText": null,
   "classicalCorrection": null,
@@ -669,6 +669,7 @@ curl -s http://127.0.0.1:8787/voice-memory/forget -H 'content-type: application/
 - **只报倾向**：≥ 阈值为「像同一个人」；低于阈值但任一方有效人声不足 10 秒（`SPEAKER_RELIABLE_SEC`）或分数落在阈值下方 0.1 的模糊区（`SPEAKER_UNCERTAIN_MARGIN`）时标「拿不准」（`uncertain: true`）；只有足够长且明显低于阈值才说「不太像同一个人」。不要说成确定身份。声纹记忆文件在 `.ai-hear/voice-memory.json`（`VOICE_MEMORY_FILE` 可改），默认只存本机。
 - **模型一致性**：记忆里会存声纹模型名；换了 `SPEAKER_MODEL` 后旧声纹会被跳过并在 `skippedProfiles` 里列出，全部不一致时直接报错要求重新 remember；`compare-pair` 两段模型不一致也会拒绝。
 - **Demucs 关闭时**：`source: "vocals"` 直接报错，不会悄悄拿混音冒充人声轨；`source: "auto"` 会退回原音频并在 `query.warning` 里说明带伴奏时声纹可能不准。
+- **Vosk 轻量安装**：`requirements.txt` 仍只有 vosk；声纹默认关闭（除非 venv 里已装 speechbrain 或显式 `SPEAKER=1`），调用 `/speaker/embedding` 返回 503 与安装提示，不再 500。
 - 相关环境变量：`SPEAKER=0` 关闭、`SPEAKER_MODEL`（默认 ECAPA，可换 SpeechBrain 兼容模型）、`SPEAKER_SAVEDIR`、`SPEAKER_URL`（默认 `http://127.0.0.1:8790/speaker/embedding`）、`SPEAKER_TIMEOUT_MS`（默认 180000）、`SPEAKER_MIN_ACTIVE_SEC`、`SPEAKER_MAX_SEC`（默认 120）、`SPEAKER_RELIABLE_SEC`（默认 10）、`SPEAKER_UNCERTAIN_MARGIN`（默认 0.1）。
 
 ### Node 调用示例
@@ -939,19 +940,19 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.7.1**，见根目录 `VERSION`。
+当前仓库版本 **0.7.2**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.7.1
-- `integrations/server/package.json`：0.7.1
-- `integrations/asr`：0.7.1
-- Koishi / Discord / Telegram / WeChat 适配器：0.7.1
-- Mirai 插件描述：0.7.1
-- `integrations/deepseek-harness`：0.7.1
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.7.1
-- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.7.1
-- `integrations/workbuddy`：0.7.1
-- `trae-plugin`：0.7.1
-- `manifest.json` / `AGENTS.md`：0.7.1
+- `package.json`（分析内核）：0.7.2
+- `integrations/server/package.json`：0.7.2
+- `integrations/asr`：0.7.2
+- Koishi / Discord / Telegram / WeChat 适配器：0.7.2
+- Mirai 插件描述：0.7.2
+- `integrations/deepseek-harness`：0.7.2
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.7.2
+- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.7.2
+- `integrations/workbuddy`：0.7.2
+- `trae-plugin`：0.7.2
+- `manifest.json` / `AGENTS.md`：0.7.2
 
 ## 已知限制
 

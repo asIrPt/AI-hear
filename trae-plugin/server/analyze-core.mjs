@@ -52,7 +52,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.7.1 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.7.2 (+https://github.com/asIrPt/ai-hear)';
 /**
  * 歌词源顺序。每个源都可以单独关掉——这类接口随时会加登录或改签名，
  * 坏一个不该拖垮整条取词链。默认 LRCLIB（无鉴权、结构稳定）+ 网易云 + QQ 音乐（中文覆盖好）。
@@ -1421,9 +1421,9 @@ export async function analyzeBuffer({
     let asrResult = null;
     let lyricsLookup = null;
     const noiseDetected = Boolean(analysis.noise && analysis.noise.detected);
-    if (noiseDetected) {
-      // 噪声门控命中后不再查在线歌词、也不跑 ASR：否则 Whisper 会在噪声上编词，再被当成歌词写进摘要
-      alignment = null;
+    if (noiseDetected && !alignment) {
+      // 噪声门控命中后不再查在线歌词、也不跑 ASR：否则 Whisper 会在噪声上编词，再被当成歌词写进摘要；
+      // 调用方显式传入的 LRC 保留，不因噪声门控被清掉。
       lyricsLookup = { matched: false, skipped: 'noise' };
     }
 
@@ -1773,7 +1773,7 @@ function buildText(result) {
       `情感：${emotionLabel}（愉悦 ${d.valence} / 唤醒 ${d.arousal} / 紧张 ${d.tension} / 温暖 ${d.warmth}）`,
     );
   }
-  if (result.lyrics && !noise) {
+  if (result.lyrics && (!noise || result.lyrics.source === 'lrc')) {
     const source =
       result.lyrics.source === 'asr'
         ? result.lyrics.classicalCorrected

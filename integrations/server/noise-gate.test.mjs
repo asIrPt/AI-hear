@@ -117,3 +117,35 @@ test('噪声门控：命中噪声后短路 ASR，不把噪声上的幻觉词当�
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('噪声门控：显式传入的 LRC 保留，只跳过在线歌词与 ASR', async () => {
+  let asrCalls = 0;
+  const server = http.createServer((req, res) => {
+    asrCalls += 1;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ text: '', language: 'zh', segments: [] }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const lrc = '[00:00.00]显式传入的歌词\n[00:01.50]第二句';
+  try {
+    const { analysis, alignment, asr } = await analyzeBuffer({
+      buffer: wavFromSamples(noiseSamples()),
+      filename: 'noise.wav',
+      lrc,
+      asr: true,
+      asrUrl: `http://127.0.0.1:${port}/transcribe`,
+      instruments: false,
+    });
+    assert.equal(analysis.noise.detected, true);
+    assert.equal(asrCalls, 0);
+    assert.equal(asr, null);
+    assert.ok(alignment, '显式 LRC 不应被噪声门控清空');
+    assert.equal(alignment.source || 'lrc', 'lrc');
+    const { text, result } = buildSummary(analysis, alignment, 'noise.wav', asr, null);
+    assert.match(text, /歌词：LRC，2 句/);
+    assert.equal(result.lyrics.source, 'lrc');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

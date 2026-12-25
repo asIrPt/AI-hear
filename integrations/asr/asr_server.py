@@ -14,6 +14,7 @@ HTTP 接口保持稳定：
 乐器识别默认启用，可用 INSTRUMENTS=0 关闭。
 """
 import base64
+import importlib.util
 import json
 import os
 import shutil
@@ -128,13 +129,14 @@ INSTRUMENT_LOCK = threading.Lock()
 # Demucs 是外部进程，同一个时间只跑一个，避免显存和 CPU 争抢
 DEMUCS_LOCK = threading.Lock()
 
-# 声纹（说话人音色）比对：ECAPA 等说话人嵌入模型，看的是音色而不是音高
-SPEAKER_ENABLED = os.environ.get("SPEAKER", "1").strip().lower() not in (
-    "0",
-    "false",
-    "no",
-    "off",
-)
+# 声纹（说话人音色）比对：ECAPA 等说话人嵌入模型，看的是音色而不是音高。
+# Vosk 轻量安装只有 vosk，没装 speechbrain/torch，默认关闭声纹，避免默认路径 500；
+# 装了 speechbrain 或显式 SPEAKER=1 时才在 Vosk 下开启，Whisper 后端默认开启。
+_speaker_env = os.environ.get("SPEAKER")
+if _speaker_env is None:
+    SPEAKER_ENABLED = BACKEND == "whisper" or importlib.util.find_spec("speechbrain") is not None
+else:
+    SPEAKER_ENABLED = _speaker_env.strip().lower() not in ("0", "false", "no", "off")
 SPEAKER_MODEL = os.environ.get("SPEAKER_MODEL") or "speechbrain/spkrec-ecapa-voxceleb"
 SPEAKER_SAVEDIR = os.environ.get("SPEAKER_SAVEDIR") or os.path.join(
     os.path.expanduser("~"), ".cache", "ai-hear", "speaker", "ecapa-voxceleb"
@@ -500,6 +502,12 @@ def get_speaker_model():
             )
             SPEAKER_LOAD_ERROR = None
         except Exception as exc:
+            if isinstance(exc, ModuleNotFoundError) and "speechbrain" in str(exc):
+                SPEAKER_LOAD_ERROR = (
+                    "声纹依赖缺失：未安装 speechbrain/torchaudio；请使用 Whisper 后端，"
+                    "或 pip install speechbrain torch torchaudio，或设置 SPEAKER=0 关闭声纹"
+                )
+                raise RuntimeError(SPEAKER_LOAD_ERROR) from exc
             SPEAKER_LOAD_ERROR = str(exc)
             raise
     return SPEAKER_MODEL_INSTANCE
@@ -512,6 +520,9 @@ def speaker_health():
         "savedir": SPEAKER_SAVEDIR,
         "loaded": SPEAKER_MODEL_INSTANCE is not None,
         "minActiveSec": SPEAKER_MIN_ACTIVE_SEC,
+        "reason": None
+        if SPEAKER_ENABLED
+        else "Vosk 轻量安装默认关闭声纹；需要时安装 speechbrain torch torchaudio 并设 SPEAKER=1，或改用 Whisper 后端",
         "error": SPEAKER_LOAD_ERROR,
     }
 
@@ -1465,6 +1476,15 @@ class Handler(BaseHTTPRequestHandler):
         if path not in ("/transcribe", "/instruments", "/vocal", "/speaker/embedding"):
             self._send(404, {"ok": False, "error": "Not found"})
             return
+        if path == "/speaker/embedding" and not SPEAKER_ENABLED:
+            self._send(
+                503,
+                {
+                    "ok": False,
+                    "error": "声纹功能未启用：Vosk 轻量安装默认关闭（安装 speechbrain torch torchaudio 并设 SPEAKER=1，或改用 Whisper 后端）",
+                },
+            )
+            return
 
         work_dir = None
         try:
@@ -1504,7 +1524,8 @@ class Handler(BaseHTTPRequestHandler):
 
             self._send(200, {"ok": True, **result})
         except Exception as exc:
-            self._send(500, {"ok": False, "error": str(exc)})
+            status = 503 if path == "/speaker/embedding" and "声纹依赖缺失" in str(exc) else 500
+            self._send(status, {"ok": False, "error": str(exc)})
         finally:
             if work_dir:
                 shutil.rmtree(work_dir, ignore_errors=True)
