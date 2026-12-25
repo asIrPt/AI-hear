@@ -450,6 +450,7 @@
   </section>
 
   <section id="results" hidden>
+    <div id="noiseWarn" class="banner" hidden></div>
     <div class="grid">
       <article class="card span-2 emotion-card">
         <h2>情感倾向</h2>
@@ -574,6 +575,7 @@ const els = {
   audio: $('audio'),
   fileMeta: $('fileMeta'),
   results: $('results'),
+  noiseWarn: $('noiseWarn'),
   keyName: $('keyName'),
   keyConf: $('keyConf'),
   keyBar: $('keyBar'),
@@ -889,6 +891,7 @@ function updateActiveLyric() {
 /* ---------------- 结果渲染 ---------------- */
 
 function renderAll(result, file, elapsed) {
+  renderNoise(result);
   renderEmotion(result);
   renderKey(result);
   renderPitch(result);
@@ -904,6 +907,20 @@ function renderAll(result, file, elapsed) {
     drawPitchChart();
     drawRadar(result);
   });
+}
+
+function renderNoise(result) {
+  const noise = result.noise && result.noise.detected ? result.noise : null;
+  if (!noise) {
+    els.noiseWarn.hidden = true;
+    els.noiseWarn.textContent = '';
+    return;
+  }
+  const m = noise.metrics || {};
+  els.noiseWarn.hidden = false;
+  els.noiseWarn.textContent =
+    `检测到非音乐/噪声（${noise.reason || '频谱平坦、无稳定音高'}）：调性、速度、情感等音乐标签仅供参考。` +
+    `平坦度 ${m.flatness ?? '—'}，有声帧占比 ${m.voicedRatio ?? '—'}，调性置信度 ${m.keyConfidence ?? '—'}`;
 }
 
 function renderEmotion(result) {
@@ -1094,8 +1111,22 @@ function renderOverview(result, file, elapsed) {
     rows.push([
       '乐器时间线',
       result.instrumentTimeline
-        .map((segment) => `${fmtDur(segment.start)}–${fmtDur(segment.end)} ${segment.primary}`)
+        .map((segment) => {
+          const events = (segment.events || [])
+            .map((event) => (typeof event === 'string' ? event : event.name))
+            .filter(Boolean);
+          const suffix = events.length ? `（声音事件：${events.join('/')}）` : '';
+          return `${fmtDur(segment.start)}–${fmtDur(segment.end)} ${segment.primary}${suffix}`;
+        })
         .join('；'),
+    ]);
+  }
+  if (result.instruments && result.instruments.events && result.instruments.events.length) {
+    rows.push([
+      '声音事件',
+      result.instruments.events
+        .map((event) => (event.seconds != null ? `${event.name}（约 ${event.seconds} 秒）` : event.name))
+        .join('、'),
     ]);
   }
   els.overview.innerHTML = rows
@@ -1118,6 +1149,7 @@ function buildAiSummary(result, file) {
     file: file.name,
     durationSec: num(result.duration, 1),
     sampleRate: result.sampleRate,
+    noise: result.noise || null,
     key: result.key
       ? {
           name: result.key.name,
@@ -1159,6 +1191,7 @@ function buildAiSummary(result, file) {
           primary: result.instruments.primary,
           confidence: num(result.instruments.confidence),
           detected: result.instruments.detected,
+          events: result.instruments.events || [],
           candidates: (result.instruments.candidates || []).map((item) => ({
             name: item.name,
             score: num(item.score),

@@ -36,6 +36,13 @@
  *     }
  *     语音口径：语速 / 停顿 / 音高起伏 / 音量变化 / 重音，
  *     不报调性、和弦与情感标签；响应 { ok, text, prosody, correctedText, classicalCorrection, asr }
+ *   GET  /voice-memory              列出已记住的声纹（不含向量）
+ *   POST /voice-memory/remember     { name, note?, audioBase64|url, filename?, source? }
+ *   POST /voice-memory/compare      { audioBase64|url, filename?, source?, name?, threshold? }
+ *   POST /voice-memory/compare-pair { a: {audioBase64|url,...}, b: {audioBase64|url,...}, threshold? }
+ *   POST /voice-memory/forget       { name }
+ *     音色记忆：ECAPA 说话人声纹 + 余弦相似度，有伴奏默认先 Demucs 分离人声；
+ *     结果只给「像同一个人 / 不太像同一个人」，不确认身份。
  */
 import http from 'node:http';
 import { buildArtifact, compareArtifacts } from './compare-core.mjs';
@@ -50,10 +57,17 @@ import {
 import { fetchMedia } from './download.mjs';
 import { buildProsody } from './prosody-core.mjs';
 import { correctProsodyAsr } from './classical-correct.mjs';
+import {
+  rememberVoice,
+  compareVoice,
+  compareVoicePair,
+  listVoiceMemory,
+  forgetVoice,
+} from './voice-memory.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.6.20';
+const VERSION = '0.7.0';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 /** /compare 要同时收两个文件（base64 后约 1.4 倍），单独放宽请求体上限 */
@@ -222,6 +236,77 @@ const server = http.createServer(async (req, res) => {
       });
     } catch (err) {
       console.error('[prosody]', err);
+      return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+    }
+  }
+
+  if (req.method === 'GET' && url.pathname === '/voice-memory') {
+    try {
+      return send(res, 200, { version: VERSION, ...listVoiceMemory() });
+    } catch (err) {
+      return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/voice-memory/remember') {
+    try {
+      const payload = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const result = await rememberVoice({
+        name: payload.name,
+        note: payload.note,
+        source: payload.source,
+        input: {
+          audioBase64: payload.audioBase64,
+          url: payload.url,
+          filename: payload.filename,
+          source: payload.source,
+        },
+      });
+      return send(res, 200, { version: VERSION, ...result });
+    } catch (err) {
+      return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/voice-memory/compare') {
+    try {
+      const payload = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const result = await compareVoice({
+        input: {
+          audioBase64: payload.audioBase64,
+          url: payload.url,
+          filename: payload.filename,
+          source: payload.source,
+        },
+        source: payload.source,
+        name: payload.name,
+        threshold: payload.threshold,
+      });
+      return send(res, 200, { version: VERSION, ...result });
+    } catch (err) {
+      return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/voice-memory/compare-pair') {
+    try {
+      const payload = JSON.parse((await readBody(req, MAX_COMPARE_BODY)).toString('utf8') || '{}');
+      const result = await compareVoicePair({
+        a: payload.a,
+        b: payload.b,
+        threshold: payload.threshold,
+      });
+      return send(res, 200, { version: VERSION, ...result });
+    } catch (err) {
+      return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/voice-memory/forget') {
+    try {
+      const payload = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      return send(res, 200, { version: VERSION, ...forgetVoice({ name: payload.name }) });
+    } catch (err) {
       return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
     }
   }

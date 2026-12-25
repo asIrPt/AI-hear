@@ -1,7 +1,7 @@
 {
   "name": "ai-hear",
   "displayName": "AI Hear",
-  "version": "0.6.20",
+  "version": "0.7.0",
   "description": "让 Trae 里的 AI 分析本地音乐的调性、旋律、和声、音色、节奏、情感与语音语气，并支持 ASR 歌词识别与 LRC 对齐；只把感受告诉用户，不输出测量数据。",
   "author": {
     "name": "asIrPt",

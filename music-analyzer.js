@@ -63,6 +63,20 @@ export const DEFAULT_OPTIONS = Object.freeze({
   onProgress: null,
 });
 
+/**
+ * 噪声/非音乐门控阈值：白噪、粉噪这类宽带噪声频谱平坦、几乎没有稳定音高、
+ * 调性置信度低；低频底噪/棕噪则表现为无音高、无谐波、调性置信度低。
+ */
+const NOISE_GATE = Object.freeze({
+  flatnessMin: 0.15,
+  voicedRatioMax: 0.15,
+  keyConfidenceMax: 0.7,
+  rumbleVoicedRatioMax: 0.02,
+  rumbleHarmonicRatioMax: 0.02,
+  rumbleKeyConfidenceMax: 0.6,
+  minRms: 1e-4,
+});
+
 /* ============================================================
  * 基础工具
  * ============================================================ */
@@ -2279,6 +2293,46 @@ function resolveOptions(userOptions, sampleRate) {
   return options;
 }
 
+/** 噪声/非音乐门控：返回是否像噪声以及判断依据，避免把噪声硬算成调性/情感 */
+function detectNoiseSignal({ key, pitch, timbre, loudness }) {
+  const flatness = Number.isFinite(timbre && timbre.flatness) ? timbre.flatness : 0;
+  const voicedRatio = Number.isFinite(pitch && pitch.voicedRatio) ? pitch.voicedRatio : 0;
+  const harmonicRatio = Number.isFinite(timbre && timbre.harmonicRatio) ? timbre.harmonicRatio : 0;
+  const keyConfidence = key && Number.isFinite(key.confidence) ? key.confidence : 0;
+  const rms = loudness && Number.isFinite(loudness.rms) ? loudness.rms : 0;
+  const round3 = (value) => Number(value.toFixed(3));
+
+  const loudEnough = rms >= NOISE_GATE.minRms;
+  const broadband =
+    loudEnough &&
+    flatness >= NOISE_GATE.flatnessMin &&
+    voicedRatio <= NOISE_GATE.voicedRatioMax &&
+    keyConfidence <= NOISE_GATE.keyConfidenceMax;
+  const rumble =
+    loudEnough &&
+    voicedRatio <= NOISE_GATE.rumbleVoicedRatioMax &&
+    harmonicRatio <= NOISE_GATE.rumbleHarmonicRatioMax &&
+    keyConfidence <= NOISE_GATE.rumbleKeyConfidenceMax;
+  const detected = broadband || rumble;
+
+  return {
+    detected,
+    kind: detected ? (broadband ? 'broadband' : 'rumble') : null,
+    label: detected ? '非音乐/噪声' : null,
+    reason: detected
+      ? broadband
+        ? '频谱平坦度高、几乎没有稳定音高、调性置信度低'
+        : '没有稳定音高与谐波、调性置信度低，像低频噪声或底噪'
+      : null,
+    metrics: {
+      flatness: round3(flatness),
+      voicedRatio: round3(voicedRatio),
+      keyConfidence: round3(keyConfidence),
+      harmonicRatio: round3(harmonicRatio),
+    },
+  };
+}
+
 /**
  * 对单声道 PCM 数据做整段分析（同步执行）。
  *
@@ -2291,6 +2345,7 @@ function resolveOptions(userOptions, sampleRate) {
  *   pitch:object, timbre:object, loudness:object,
  *   melody:object, harmony:object, rhythm:object, dynamics:object, emotion:object,
  *   instruments:object|null, instrumentTimeline:Array|null, spectralCurve:object|null,
+ *   noise:object,
  *   frames:object[]
  * }}
  */
@@ -2507,6 +2562,7 @@ export function analyzeChannelData(channelData, sampleRate, userOptions = {}) {
     duration,
   });
   const spectralCurve = buildSpectralCurve(frames, sampleRate, hop, duration, options);
+  const noise = detectNoiseSignal({ key: resolvedKey, pitch, timbre, loudness });
 
   return {
     duration,
@@ -2525,6 +2581,7 @@ export function analyzeChannelData(channelData, sampleRate, userOptions = {}) {
     rhythm,
     dynamics,
     emotion,
+    noise,
     frames,
   };
 }

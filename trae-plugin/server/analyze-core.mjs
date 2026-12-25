@@ -52,7 +52,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.6.20 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.7.0 (+https://github.com/asIrPt/ai-hear)';
 /**
  * 歌词源顺序。每个源都可以单独关掉——这类接口随时会加登录或改签名，
  * 坏一个不该拖垮整条取词链。默认 LRCLIB（无鉴权、结构稳定）+ 网易云 + QQ 音乐（中文覆盖好）。
@@ -1534,6 +1534,7 @@ export async function analyzeBuffer({
             candidates: segment.candidates || [],
             strength: segment.strength,
             labels: segment.labels,
+            events: segment.events || [],
           }));
           analysis.instrumentTimelineSource = wholeTrack ? 'ast-whole' : 'ast';
           analysis.instrumentStems = stemNames;
@@ -1547,6 +1548,7 @@ export async function analyzeBuffer({
               score: item.score,
             })),
             detected: result.instruments.detected || [],
+            events: result.instruments.events || [],
             source: 'ast',
           };
         }
@@ -1573,6 +1575,7 @@ export async function analyzeBuffer({
             confidence: round(vocalShare, 2),
             candidates: [],
             detected: [],
+            events: [],
             source: 'vocal',
           };
         }
@@ -1638,50 +1641,83 @@ function fmtDuration(seconds) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+function appendSoundEvents(lines, result) {
+  const events = result.instruments && Array.isArray(result.instruments.events) ? result.instruments.events : [];
+  if (events.length) {
+    const items = events
+      .slice(0, 5)
+      .map((event) => (event.seconds != null ? `${event.name}（约 ${event.seconds} 秒）` : event.name));
+    lines.push(`声音事件：${items.join('、')}`);
+  }
+  const timeline = Array.isArray(result.instrumentTimeline)
+    ? result.instrumentTimeline.filter((segment) => Array.isArray(segment.events) && segment.events.length)
+    : [];
+  if (timeline.length) {
+    const items = timeline.map((segment) => {
+      const names = segment.events
+        .map((event) => (typeof event === 'string' ? event : event.name))
+        .filter(Boolean);
+      return `${fmtDuration(segment.start)}–${fmtDuration(segment.end)} ${names.join('/')}`;
+    });
+    lines.push(`声音事件时间线：${items.join('；')}`);
+  }
+}
+
 function buildText(result) {
+  const noise = result.noise && result.noise.detected ? result.noise : null;
   const lines = [`《${result.file}》 ${fmtDuration(result.durationSec)}`];
   if (result.shortClip) lines.push(`注意：${result.shortClip.note}`);
-  if (result.key) {
-    const keyNote = result.key.modeAdjusted
-      ? `，按主和弦三音改判（色度轮廓给的是${result.key.evidence.chromaMode === 'major' ? '大调' : '小调'}）`
-      : '';
-    lines.push(`调性：${result.key.name}（置信度 ${Math.round(result.key.confidence * 100)}%${keyNote}）`);
-  }
-  if (result.rhythm.bpm) {
-    lines.push(`速度：${result.rhythm.tempoLabel} · 约 ${Math.round(result.rhythm.bpm)} BPM`);
-  }
-  if (result.melody.noteCount > 0) {
-    const leap = result.melody.intervals.leapRatio;
-    lines.push(`旋律：${result.melody.contour.direction}${leap > 0.35 ? '，跳进较多' : '，以级进为主'}`);
-  }
-  if (result.harmony.progression.length) {
-    lines.push(`和声：${result.harmony.progression.slice(0, 10).join(' → ')}`);
+  if (noise) {
+    const m = noise.metrics || {};
+    lines.push(
+      `类型：非音乐/噪声（${noise.reason || '频谱平坦、无稳定音高、调性置信度低'}；平坦度 ${m.flatness ?? '—'}，有声帧 ${m.voicedRatio ?? '—'}，调性置信度 ${m.keyConfidence ?? '—'}）`,
+    );
+  } else {
+    if (result.key) {
+      const keyNote = result.key.modeAdjusted
+        ? `，按主和弦三音改判（色度轮廓给的是${result.key.evidence.chromaMode === 'major' ? '大调' : '小调'}）`
+        : '';
+      lines.push(`调性：${result.key.name}（置信度 ${Math.round(result.key.confidence * 100)}%${keyNote}）`);
+    }
+    if (result.rhythm.bpm) {
+      lines.push(`速度：${result.rhythm.tempoLabel} · 约 ${Math.round(result.rhythm.bpm)} BPM`);
+    }
+    if (result.melody.noteCount > 0) {
+      const leap = result.melody.intervals.leapRatio;
+      lines.push(`旋律：${result.melody.contour.direction}${leap > 0.35 ? '，跳进较多' : '，以级进为主'}`);
+    }
+    if (result.harmony.progression.length) {
+      lines.push(`和声：${result.harmony.progression.slice(0, 10).join(' → ')}`);
+    }
   }
   if (result.timbre.labels) {
     const parts = [result.timbre.labels.brightness, result.timbre.labels.harmonicity].filter(Boolean);
     if (parts.length) lines.push(`音色：${parts.join('，')}`);
   }
-  if (result.instruments) {
-    const ins = result.instruments;
-    if (ins.source === 'vocal') {
-      lines.push('乐器：未检出伴奏（疑似清唱）');
-    } else {
-      const others = (ins.candidates || [])
-        .map((item) => item.name)
-        .filter((name) => name !== ins.primary)
-        .slice(0, 2);
-      const suffix = others.length ? `；候选 ${others.join('、')}` : '';
-      lines.push(`乐器：${ins.primary}（推测 ${Math.round(ins.confidence * 100)}%）${suffix}`);
-      if (result.instrumentTimelineSource === 'ast-whole') {
-        lines.push('整曲分类：分轨不可用');
+  appendSoundEvents(lines, result);
+  if (!noise) {
+    if (result.instruments) {
+      const ins = result.instruments;
+      if (ins.source === 'vocal') {
+        lines.push('乐器：未检出伴奏（疑似清唱）');
+      } else {
+        const others = (ins.candidates || [])
+          .map((item) => item.name)
+          .filter((name) => name !== ins.primary)
+          .slice(0, 2);
+        const suffix = others.length ? `；候选 ${others.join('、')}` : '';
+        lines.push(`乐器：${ins.primary}（推测 ${Math.round(ins.confidence * 100)}%）${suffix}`);
+        if (result.instrumentTimelineSource === 'ast-whole') {
+          lines.push('整曲分类：分轨不可用');
+        }
       }
     }
-  }
-  if (result.instrumentTimeline && result.instrumentTimeline.length) {
-    const items = result.instrumentTimeline.map(
-      (segment) => `${fmtDuration(segment.start)}–${fmtDuration(segment.end)} ${segment.primary}`,
-    );
-    lines.push(`乐器时间线：${items.join('；')}`);
+    if (result.instrumentTimeline && result.instrumentTimeline.length) {
+      const items = result.instrumentTimeline.map(
+        (segment) => `${fmtDuration(segment.start)}–${fmtDuration(segment.end)} ${segment.primary}`,
+      );
+      lines.push(`乐器时间线：${items.join('；')}`);
+    }
   }
   if (result.vocal) {
     const v = result.vocal;
@@ -1721,14 +1757,16 @@ function buildText(result) {
       `频谱走势：质心 ${Math.round(sc.centroid.start)}→${Math.round(sc.centroid.end)} Hz（${sc.centroid.label}），高频 ${(sc.high.start * 100).toFixed(1)}%→${(sc.high.end * 100).toFixed(1)}%（${sc.high.label}）${peaks}`,
     );
   }
-  const d = result.emotion.dimensions;
-  const emotionLabel =
-    result.emotion.ambiguous && result.emotion.runnerUp
-      ? `${result.emotion.primary} / ${result.emotion.runnerUp.name}`
-      : result.emotion.primary;
-  lines.push(
-    `情感：${emotionLabel}（愉悦 ${d.valence} / 唤醒 ${d.arousal} / 紧张 ${d.tension} / 温暖 ${d.warmth}）`,
-  );
+  if (!noise) {
+    const d = result.emotion.dimensions;
+    const emotionLabel =
+      result.emotion.ambiguous && result.emotion.runnerUp
+        ? `${result.emotion.primary} / ${result.emotion.runnerUp.name}`
+        : result.emotion.primary;
+    lines.push(
+      `情感：${emotionLabel}（愉悦 ${d.valence} / 唤醒 ${d.arousal} / 紧张 ${d.tension} / 温暖 ${d.warmth}）`,
+    );
+  }
   if (result.lyrics) {
     const source =
       result.lyrics.source === 'asr'
@@ -1781,6 +1819,7 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
     durationSec: num(analysis.duration, 1),
     sampleRate: analysis.sampleRate,
     shortClip: analysis.shortClip || null,
+    noise: analysis.noise || null,
     key: analysis.key
       ? {
           name: analysis.key.name,
@@ -1820,6 +1859,7 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
           primary: analysis.instruments.primary,
           confidence: num(analysis.instruments.confidence),
           detected: analysis.instruments.detected,
+          events: analysis.instruments.events || [],
           source: analysis.instruments.source || null,
           candidates: analysis.instruments.candidates.map((item) => ({
             name: item.name,
@@ -2011,6 +2051,7 @@ export function buildCompactSummary(
     file: filename,
     durationSec: num(analysis.duration, 1),
     shortClip: analysis.shortClip || null,
+    noise: analysis.noise || null,
     key: analysis.key
       ? { name: analysis.key.name, confidence: num(analysis.key.confidence) }
       : null,
@@ -2034,6 +2075,7 @@ export function buildCompactSummary(
           primary: analysis.instruments.primary,
           confidence: num(analysis.instruments.confidence, 2),
           detected: analysis.instruments.detected,
+          events: analysis.instruments.events || [],
           source: analysis.instruments.source || null,
         }
       : null,
@@ -2044,6 +2086,9 @@ export function buildCompactSummary(
           primary: segment.primary,
           confidence: num(segment.confidence, 2),
           candidates: segment.candidates.map((item) => item.name),
+          events: (segment.events || [])
+            .map((event) => (typeof event === 'string' ? event : event.name))
+            .filter(Boolean),
         }))
       : null,
     instrumentTimelineSource: analysis.instrumentTimelineSource || null,
@@ -2139,6 +2184,7 @@ export function buildMinimalSummary(analysis, alignment, filename = 'audio', asr
     file: filename,
     durationSec: num(analysis.duration, 1),
     shortClip: analysis.shortClip || null,
+    noise: analysis.noise || null,
     key: key ? { name: key.name, confidence: num(key.confidence) } : null,
     bpm: analysis.rhythm.bpm ? Math.round(analysis.rhythm.bpm) : null,
     tempo: analysis.rhythm.tempoLabel,
@@ -2153,6 +2199,7 @@ export function buildMinimalSummary(analysis, alignment, filename = 'audio', asr
       ? {
           primary: analysis.instruments.primary,
           confidence: num(analysis.instruments.confidence),
+          events: (analysis.instruments.events || []).slice(0, 5),
           source: analysis.instruments.source || null,
         }
       : null,
@@ -2191,14 +2238,26 @@ export function buildMinimalSummary(analysis, alignment, filename = 'audio', asr
     },
   };
 
+  const noise = analysis.noise && analysis.noise.detected ? analysis.noise : null;
+  const soundEventNames =
+    analysis.instruments && Array.isArray(analysis.instruments.events)
+      ? analysis.instruments.events.map((event) => event.name).filter(Boolean).slice(0, 4)
+      : [];
   const parts = [`《${filename}》 ${minutes}:${seconds}`];
   if (analysis.shortClip) parts.push(`素材过短（不足 ${SHORT_CLIP_SEC} 秒），调性/情绪仅供参考`);
+  if (noise) {
+    parts.push(`非音乐/噪声（${noise.reason || '频谱平坦、无稳定音高、调性置信度低'}）`);
+    if (soundEventNames.length) parts.push(`声音事件 ${soundEventNames.join('/')}`);
+    if (timbre.labels) parts.push(`音色${timbre.labels.brightness}`);
+    return { text: `${parts.join(' · ')}\n需要细节时用 query_analysis 取指定秒段。`, result };
+  }
   if (key) parts.push(`${key.name}（${Math.round((key.confidence || 0) * 100)}%）`);
   if (analysis.rhythm.bpm) parts.push(`${analysis.rhythm.tempoLabel} ≈ ${Math.round(analysis.rhythm.bpm)} BPM`);
   if (timbre.labels) parts.push(`音色${timbre.labels.brightness}`);
   if (analysis.instruments) {
     parts.push(`乐器 ${analysis.instruments.primary}（${Math.round((analysis.instruments.confidence || 0) * 100)}%）`);
   }
+  if (soundEventNames.length) parts.push(`声音事件 ${soundEventNames.join('/')}`);
   if (analysis.instrumentTimelineSource === 'ast-whole') parts.push('整曲分类：分轨不可用');
   if (analysis.cappella) parts.push('清唱');
   if (vocal) parts.push(`人声 ${vocal.gender} · ${vocal.medianNote}`);

@@ -128,6 +128,25 @@ INSTRUMENT_LOCK = threading.Lock()
 # Demucs 是外部进程，同一个时间只跑一个，避免显存和 CPU 争抢
 DEMUCS_LOCK = threading.Lock()
 
+# 声纹（说话人音色）比对：ECAPA 等说话人嵌入模型，看的是音色而不是音高
+SPEAKER_ENABLED = os.environ.get("SPEAKER", "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
+SPEAKER_MODEL = os.environ.get("SPEAKER_MODEL") or "speechbrain/spkrec-ecapa-voxceleb"
+SPEAKER_SAVEDIR = os.environ.get("SPEAKER_SAVEDIR") or os.path.join(
+    os.path.expanduser("~"), ".cache", "ai-hear", "speaker", "ecapa-voxceleb"
+)
+SPEAKER_MIN_ACTIVE_SEC = float(os.environ.get("SPEAKER_MIN_ACTIVE_SEC") or 1.0)
+SPEAKER_ACTIVE_DB = float(os.environ.get("SPEAKER_ACTIVE_DB") or -40)
+SPEAKER_MAX_SEC = float(os.environ.get("SPEAKER_MAX_SEC") or 120)
+SPEAKER_MODEL_INSTANCE = None
+SPEAKER_LOAD_ERROR = None
+SPEAKER_MODEL_LOCK = threading.Lock()
+SPEAKER_LOCK = threading.Lock()
+
 
 # ---------------------------------------------------------------------------
 # 通用工具
@@ -458,6 +477,164 @@ def extract_vocals(path, work_dir):
     }
 
 
+def get_speaker_model():
+    global SPEAKER_MODEL_INSTANCE, SPEAKER_LOAD_ERROR
+    if SPEAKER_MODEL_INSTANCE is not None:
+        return SPEAKER_MODEL_INSTANCE
+    with SPEAKER_MODEL_LOCK:
+        if SPEAKER_MODEL_INSTANCE is not None:
+            return SPEAKER_MODEL_INSTANCE
+        try:
+            os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+            os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+            os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+            from speechbrain.inference.speaker import EncoderClassifier
+            from speechbrain.utils.fetching import LocalStrategy
+
+            SPEAKER_MODEL_INSTANCE = EncoderClassifier.from_hparams(
+                source=SPEAKER_MODEL,
+                savedir=SPEAKER_SAVEDIR,
+                run_opts={"device": "cpu"},
+                # Windows 没开开发者模式时 symlink 会失败，统一用复制
+                local_strategy=LocalStrategy.COPY,
+            )
+            SPEAKER_LOAD_ERROR = None
+        except Exception as exc:
+            SPEAKER_LOAD_ERROR = str(exc)
+            raise
+    return SPEAKER_MODEL_INSTANCE
+
+
+def speaker_health():
+    return {
+        "enabled": SPEAKER_ENABLED,
+        "model": SPEAKER_MODEL,
+        "savedir": SPEAKER_SAVEDIR,
+        "loaded": SPEAKER_MODEL_INSTANCE is not None,
+        "minActiveSec": SPEAKER_MIN_ACTIVE_SEC,
+        "error": SPEAKER_LOAD_ERROR,
+    }
+
+
+def preload_speaker():
+    global SPEAKER_LOAD_ERROR
+    try:
+        get_speaker_model()
+        print("[asr] 声纹模型加载完成", file=sys.stderr)
+    except Exception as exc:
+        SPEAKER_LOAD_ERROR = str(exc)
+        print(f"[asr] 声纹模型加载失败：{exc}", file=sys.stderr)
+
+
+def trim_active_audio(audio, sample_rate, threshold_db=SPEAKER_ACTIVE_DB):
+    """按帧 RMS 裁掉首尾静音，返回 (裁剪后的音频, 有效时长秒)。"""
+    import numpy as np
+
+    frame = max(1, int(sample_rate * 0.02))
+    count = len(audio) // frame
+    if count <= 0:
+        return audio[:0], 0.0
+    frames = audio[: count * frame].reshape(count, frame)
+    rms = np.sqrt(np.mean(frames**2, axis=1) + 1e-12)
+    db = 20 * np.log10(rms + 1e-9)
+    active = np.where(db > threshold_db)[0]
+    if len(active) == 0:
+        return audio[:0], 0.0
+    start = max(0, int(active[0]) * frame - frame)
+    end = min(len(audio), (int(active[-1]) + 1) * frame + frame)
+    return audio[start:end], (end - start) / sample_rate
+
+
+def extract_speaker_embedding(path, work_dir, source="auto"):
+    """提取说话人声纹嵌入；有伴奏时默认先 Demucs 分离人声轨，再提 ECAPA 嵌入。"""
+    import numpy as np
+    import soundfile as sf
+    import torch
+
+    if not SPEAKER_ENABLED:
+        raise RuntimeError("声纹功能已关闭（SPEAKER=0）")
+
+    source = str(source or "auto").strip().lower()
+    if source not in ("auto", "original", "vocals"):
+        raise ValueError("source 只支持 auto / original / vocals")
+
+    mix16k = os.path.join(work_dir, "speaker-mix16k.wav")
+    run_ffmpeg_to_wav(path, mix16k, 16000, 1)
+    mix_audio, sample_rate = sf.read(mix16k, dtype="float32")
+    if mix_audio.ndim > 1:
+        mix_audio = mix_audio.mean(axis=1)
+    if len(mix_audio) == 0:
+        raise RuntimeError("音频为空")
+
+    chosen = mix_audio
+    chosen_source = "original"
+    vocal_share = None
+
+    if source != "original" and DEMUCS_ENABLED:
+        demucs_input = os.path.join(work_dir, "speaker44k.wav")
+        run_ffmpeg_to_wav(path, demucs_input, 44100, 2)
+        vocal_path = separate_vocals(demucs_input, work_dir)
+        if vocal_path:
+            vocal16k = os.path.join(work_dir, "speaker-vocal16k.wav")
+            run_ffmpeg_to_wav(vocal_path, vocal16k, 16000, 1)
+            vocal_audio, _ = sf.read(vocal16k, dtype="float32")
+            if vocal_audio.ndim > 1:
+                vocal_audio = vocal_audio.mean(axis=1)
+            n = min(len(vocal_audio), len(mix_audio))
+            if n > 0:
+                v_rms = float(np.sqrt(np.mean(vocal_audio[:n] ** 2) + 1e-12))
+                m_rms = float(np.sqrt(np.mean(mix_audio[:n] ** 2) + 1e-12))
+                vocal_share = (v_rms / m_rms) ** 2 if m_rms > 1e-9 else 0.0
+                if source == "vocals" or vocal_share >= 0.01:
+                    chosen = vocal_audio
+                    chosen_source = "vocals"
+                elif vocal_share < 0.01:
+                    raise RuntimeError(
+                        f"未检测到明显人声（人声轨能量占比 {vocal_share * 100:.2f}%），无法提取声纹"
+                    )
+        elif source == "vocals":
+            raise RuntimeError("Demucs 未输出人声轨")
+
+    trimmed, active_sec = trim_active_audio(chosen, sample_rate)
+    if active_sec < SPEAKER_MIN_ACTIVE_SEC or len(trimmed) == 0:
+        raise RuntimeError(
+            f"有效人声太短（{active_sec:.2f} 秒，至少需要 {SPEAKER_MIN_ACTIVE_SEC:.1f} 秒），声纹不可靠"
+        )
+
+    max_samples = int(SPEAKER_MAX_SEC * sample_rate)
+    if len(trimmed) > max_samples:
+        trimmed = trimmed[:max_samples]
+
+    peak = float(np.max(np.abs(trimmed)))
+    if peak > 0:
+        trimmed = trimmed / peak * 0.5
+
+    model = get_speaker_model()
+    with SPEAKER_LOCK, torch.no_grad():
+        embedding = (
+            model.encode_batch(torch.tensor(trimmed, dtype=torch.float32).unsqueeze(0))
+            .squeeze()
+            .cpu()
+            .numpy()
+            .astype(np.float32)
+        )
+    norm = float(np.linalg.norm(embedding))
+    if norm > 0:
+        embedding = embedding / norm
+
+    return {
+        "model": SPEAKER_MODEL,
+        "dim": int(embedding.shape[0]),
+        "embedding": [round(float(value), 6) for value in embedding],
+        "durationSec": round(len(mix_audio) / sample_rate, 2),
+        "activeSec": round(active_sec, 2),
+        "source": chosen_source,
+        "vocalShare": round(vocal_share, 4) if vocal_share is not None else None,
+        "device": "cpu",
+        "note": "声纹向量用于比较音色相似度，不用于确认身份",
+    }
+
+
 def normalize_language(value):
     """请求级语言提示：空 / auto / detect 视为自动检测，其余小写后透传给 Whisper。"""
     if value is None:
@@ -668,6 +845,103 @@ INSTRUMENT_IGNORED_LABELS = {
     "Bang",
 }
 
+# 环境声/声音事件：AudioSet 里有很多非乐器标签，按常见中文事件归类，
+# 只用于在摘要和时间线里补充“听到了什么声音”，不参与乐器 primary 的判定。
+SOUND_EVENT_GROUPS = {
+    "电钻": ["Drill", "Power tool", "Jackhammer"],
+    "脚步": ["Walk, footsteps"],
+    "狗叫": ["Bark", "Dog", "Howl", "Whimper (dog)"],
+    "车流": [
+        "Traffic noise, roadway noise",
+        "Motor vehicle (road)",
+        "Car",
+        "Truck",
+        "Bus",
+        "Motorcycle",
+    ],
+    "鸟叫": ["Bird", "Bird vocalization, bird call, bird song", "Chirp, tweet", "Coo"],
+    "猫叫": ["Meow", "Cat", "Purr"],
+    "雨声": ["Rain", "Raindrop", "Rain on surface"],
+    "雷声": ["Thunder", "Thunderstorm"],
+    "风声": ["Wind", "Rustling leaves"],
+    # 不把 Waterfall 算进来：白噪声/宽带噪声经分轨后常被 AST 高置信判成 Waterfall
+    "水声": ["Water", "Stream", "Ocean", "Waves, surf"],
+    "警报": [
+        "Siren",
+        "Alarm",
+        "Smoke detector, smoke alarm",
+        "Fire alarm",
+        "Police car (siren)",
+        "Ambulance (siren)",
+        "Fire engine, fire truck (siren)",
+    ],
+    "掌声": ["Applause"],
+    "咳嗽": ["Cough", "Sneeze", "Sniff"],
+    "键盘": ["Typing", "Computer keyboard", "Typewriter"],
+    "风扇/空调": ["Mechanical fan", "Air conditioning", "Vacuum cleaner", "Hair dryer"],
+    "钟声": ["Bell", "Church bell", "Bicycle bell"],
+    "敲击": ["Knock"],
+    "虫鸣": ["Insect", "Cricket"],
+    "动物": ["Animal", "Domestic animals, pets"],
+}
+SOUND_EVENT_LABEL_TO_GROUP = {
+    label: group for group, labels in SOUND_EVENT_GROUPS.items() for label in labels
+}
+SOUND_EVENT_MIN_SCORE = float(os.environ.get("SOUND_EVENT_MIN_SCORE") or 0.05)
+
+
+def extract_sound_events(probs, labels):
+    """从 AST 概率里提取中文环境声事件；只有组内最佳标签进入原始 top2 才采用，
+    避免白噪声被 Waterfall 之类的次要标签误标成水声。"""
+    import numpy as np
+
+    order = np.argsort(probs)[::-1]
+    top_names = [
+        labels[index]
+        for index in order
+        if labels[index] not in INSTRUMENT_IGNORED_LABELS
+    ][:2]
+    scores = {}
+    members = {}
+    for index, probability in enumerate(probs):
+        group = SOUND_EVENT_LABEL_TO_GROUP.get(labels[index])
+        if not group:
+            continue
+        scores[group] = scores.get(group, 0.0) + float(probability)
+        members.setdefault(group, []).append((labels[index], float(probability)))
+
+    events = []
+    for group, score in sorted(scores.items(), key=lambda item: -item[1]):
+        if score < SOUND_EVENT_MIN_SCORE:
+            continue
+        member_labels = [
+            name for name, _ in sorted(members[group], key=lambda item: -item[1])
+        ]
+        if not any(name in top_names for name in member_labels[:2]):
+            continue
+        events.append(
+            {
+                "name": group,
+                "score": round(score, 3),
+                "labels": member_labels[:3],
+            }
+        )
+        if len(events) >= 3:
+            break
+    return events
+
+
+def merge_sound_events(first, second):
+    merged = {}
+    for item in list(first or []) + list(second or []):
+        name = item.get("name")
+        if not name:
+            continue
+        current = merged.get(name)
+        if current is None or item.get("score", 0) > current.get("score", 0):
+            merged[name] = item
+    return sorted(merged.values(), key=lambda item: -item.get("score", 0))
+
 
 def get_instrument_model():
     global INSTRUMENT_MODEL_INSTANCE
@@ -747,6 +1021,7 @@ def classify_instrument_chunk(part):
         for index in np.argsort(probs)[-8:][::-1]
         if labels[index] not in INSTRUMENT_IGNORED_LABELS
     ][:4]
+    events = extract_sound_events(probs, labels)
 
     if not ranked or total < INSTRUMENT_MIN_STRENGTH:
         return {
@@ -755,6 +1030,7 @@ def classify_instrument_chunk(part):
             "candidates": [{"name": name, "score": 0.0} for name, _ in ranked[:3]],
             "strength": round(total, 4),
             "labels": raw_labels,
+            "events": events,
         }
 
     top = ranked[0]
@@ -767,6 +1043,7 @@ def classify_instrument_chunk(part):
         ],
         "strength": round(total, 4),
         "labels": raw_labels,
+        "events": events,
     }
 
 
@@ -898,6 +1175,7 @@ def classify_stems_window(stems, sample_rate, start, end, mix_part=None):
             "candidates": [{"name": "鼓/打击乐", "score": round(drums_share, 3)}],
             "strength": drums_result["strength"],
             "labels": drums_result["labels"],
+            "events": drums_result.get("events", []),
         }
     elif bass_share >= 0.25 and "bass" in parts:
         bass_result = classify_instrument_chunk(parts["bass"])
@@ -918,9 +1196,11 @@ def classify_stems_window(stems, sample_rate, start, end, mix_part=None):
             "candidates": other_result["candidates"] if other_result else [],
             "strength": other_result["strength"] if other_result else 0.0,
             "labels": other_result["labels"] if other_result else [],
+            "events": other_result.get("events", []) if other_result else [],
         }
 
     result = dict(result)
+    result.setdefault("events", [])
     if result["primary"] == "弹拨乐" and mix_part is not None:
         centroid, low_ratio = spectral_low_features(mix_part, sample_rate)
         bass_candidate = next(
@@ -1012,6 +1292,9 @@ def analyze_instruments(path, work_dir):
                     last["candidates"] = segment["candidates"]
                     last["labels"] = segment["labels"]
                 last["strength"] = max(last["strength"], segment["strength"])
+                last["events"] = merge_sound_events(
+                    last.get("events"), segment.get("events")
+                )
             else:
                 segments.append(segment)
 
@@ -1023,6 +1306,22 @@ def analyze_instruments(path, work_dir):
         )
     total_duration = sum(durations.values())
     ranked_groups = sorted(durations.items(), key=lambda item: -item[1])
+    segment_total = sum(max(0.0, item["end"] - item["start"]) for item in segments) or duration
+    event_seconds = {}
+    for item in segments:
+        span = max(0.0, item["end"] - item["start"])
+        for event in item.get("events") or []:
+            name = event.get("name")
+            if name:
+                event_seconds[name] = event_seconds.get(name, 0.0) + span
+    events_summary = [
+        {
+            "name": name,
+            "seconds": round(seconds, 1),
+            "score": round(seconds / max(segment_total, 0.001), 3),
+        }
+        for name, seconds in sorted(event_seconds.items(), key=lambda item: -item[1])[:6]
+    ]
     if ranked_groups:
         primary, primary_duration = ranked_groups[0]
         instruments = {
@@ -1041,6 +1340,7 @@ def analyze_instruments(path, work_dir):
                 for name, seconds in ranked_groups
                 if seconds / total_duration >= 0.1
             ],
+            "events": events_summary,
             "source": "ast",
         }
     else:
@@ -1049,6 +1349,7 @@ def analyze_instruments(path, work_dir):
             "confidence": 0,
             "candidates": [],
             "detected": [],
+            "events": events_summary,
             "source": "ast",
         }
 
@@ -1059,6 +1360,7 @@ def analyze_instruments(path, work_dir):
         "duration": round(duration, 1),
         "stems": sorted(stems.keys()),
         "segments": segments,
+        "events": events_summary,
         "instruments": instruments,
         "error": INSTRUMENT_LOAD_ERROR,
     }
@@ -1086,6 +1388,7 @@ def health_payload():
     base = {
         "ok": True,
         "instruments": instrument_health(),
+        "speaker": speaker_health(),
     }
     if BACKEND == "whisper":
         return {
@@ -1143,7 +1446,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
-        if path not in ("/transcribe", "/instruments", "/vocal"):
+        if path not in ("/transcribe", "/instruments", "/vocal", "/speaker/embedding"):
             self._send(404, {"ok": False, "error": "Not found"})
             return
 
@@ -1173,6 +1476,10 @@ class Handler(BaseHTTPRequestHandler):
                 result = analyze_instruments(input_path, work_dir)
             elif path == "/vocal":
                 result = extract_vocals(input_path, work_dir)
+            elif path == "/speaker/embedding":
+                result = extract_speaker_embedding(
+                    input_path, work_dir, payload.get("source")
+                )
             else:
                 # 单 worker，避免并发占满显存
                 skip_demucs = bool(payload.get("speech")) or payload.get("demucs") is False
@@ -1214,6 +1521,8 @@ def preload_model():
     finally:
         if INSTRUMENTS_ENABLED:
             preload_instruments()
+        if SPEAKER_ENABLED:
+            preload_speaker()
 
 
 def main():

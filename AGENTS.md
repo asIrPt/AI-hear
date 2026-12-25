@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.6.20**
+当前版本：**0.7.0**
 
 ## 0. 先决条件
 
@@ -220,19 +220,21 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.6.20","ffmpeg":true}
+{"ok":true,"version":"0.7.0","ffmpeg":true}
 ```
 
 ### HTTP 接口（不走 MCP 时）
 
-- `POST /analyze`：分析单个文件，`detail` 为 `full` / `compact` / `minimal`；`full` 与 `compact` 都带 `windows` 逐窗时间线。也可以不传 `audioBase64` 改传 `url`（直链或平台页面，页面需 yt-dlp），由服务端抓取后分析，响应多一个 `source` 说明走的是 `direct` 还是 `yt-dlp`，以及有没有拿到视频简介。歌词取用顺序：`lrc` 参数 → **视频人工字幕轨**（`yt-dlp --write-subs`，只取人工字幕，不算平台自动字幕；`lyrics.source = "subtitles"`）→ 在线歌词库（LRCLIB → 网易云 → QQ 音乐，`source = "lrclib"` / `"netease"` / `"qq"`）→ **视频简介里贴的歌词**（文字取自简介，时间轴由 ASR 配，`source = "description"`）→ ASR 全文识别。在线库匹配是硬性的：歌名归一化相等或互为包含、时长差 ≤ 5 秒，歌手只在调用方明确给出时才算硬条件（对不上就换源，猜测出来的歌手只用于优选），否则静默回落（宁可 ASR 也不错配）；QQ 音乐源例外，歌手对不上但歌名+时长匹配时允许兜底（QQ 上独立音乐/搬运歌曲的歌手名常与视频作者不一致）。平台标题会先清洗（取《》内文本、去【】与"官方 MV/高音质/4K Hi-Res"尾巴、按 `歌名_歌手` 拆分、丢弃超长候选），视频投稿人不当歌手。`LYRICS_PROVIDERS` 控制源顺序（默认 `lrclib,netease,qq`），`NETEASE_HOST` / `QQ_MUSIC_HOST` 可指向自建反代，`QQ_MUSIC_TIMEOUT_MS` 调 QQ 超时。硬字幕（烧在画面里的字）不做 OCR。
+- `POST /analyze`：分析单个文件，`detail` 为 `full` / `compact` / `minimal`；`full` 与 `compact` 都带 `windows` 逐窗时间线。也可以不传 `audioBase64` 改传 `url`（直链或平台页面，页面需 yt-dlp），由服务端抓取后分析，响应多一个 `source` 说明走的是 `direct` 还是 `yt-dlp`，以及有没有拿到视频简介。歌词取用顺序：`lrc` 参数 → **视频人工字幕轨**（`yt-dlp --write-subs`，只取人工字幕，不算平台自动字幕；`lyrics.source = "subtitles"`）→ 在线歌词库（LRCLIB → 网易云 → QQ 音乐，`source = "lrclib"` / `"netease"` / `"qq"`）→ **视频简介里贴的歌词**（文字取自简介，时间轴由 ASR 配，`source = "description"`）→ ASR 全文识别。在线库匹配是硬性的：歌名归一化相等或互为包含、时长差 ≤ 5 秒，歌手只在调用方明确给出时才算硬条件（对不上就换源，猜测出来的歌手只用于优选），否则静默回落（宁可 ASR 也不错配）；QQ 音乐源例外，歌手对不上但歌名+时长匹配时允许兜底（QQ 上独立音乐/搬运歌曲的歌手名常与视频作者不一致）。平台标题会先清洗（取《》内文本、去【】与"官方 MV/高音质/4K Hi-Res"尾巴、按 `歌名_歌手` 拆分、丢弃超长候选），视频投稿人不当歌手。`LYRICS_PROVIDERS` 控制源顺序（默认 `lrclib,netease,qq`），`NETEASE_HOST` / `QQ_MUSIC_HOST` 可指向自建反代，`QQ_MUSIC_TIMEOUT_MS` 调 QQ 超时。噪声门控：频谱平坦度高 + 有声帧占比低 + 调性置信度低（或无音高/无谐波且调性置信度低）时，结果带 `noise.detected=true`（`label: "非音乐/噪声"`，`metrics` 记录平坦度/有声帧/调性置信度/谐波比）；摘要只输出类型、音色与频谱走势，不再硬算调性/速度/旋律/和声/乐器/情感。环境声/声音事件：AST 的非乐器标签归为中文事件（电钻/脚步/狗叫/车流/鸟叫/猫叫/雨声/雷声/风声/水声/警报/掌声/咳嗽/键盘/风扇/钟声/敲击/虫鸣/动物），写入 `instruments.events`、`instrumentTimeline[].events`，摘要输出「声音事件」「声音事件时间线」（噪声门控命中时也保留）；只有组内最佳标签进入原始 top2 才采用，避免白噪声被 Waterfall 误标成水声，阈值 `SOUND_EVENT_MIN_SCORE` 默认 0.05。硬字幕（烧在画面里的字）不做 OCR。
 - 传 `url` 时先看返回的 `content-type`：`text/html` 一律当页面交给 yt-dlp（哪怕 URL 以 `.mp3` 结尾，登录页/失效页就长这样）。SSRF 校验覆盖字面主机名、DNS 解析结果和每一次跳转（跳转自己跟，不用 fetch 自动跟随），要抓本机/内网必须显式设 `AI_HEAR_ALLOW_PRIVATE_URL=1`。
 - `POST /compare`：只比测量量，不跑 ASR / 分轨，不产出情感或标签。
 ```json
 {"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}
 ```
 
-返回 `{ "ok": true, "version": "0.6.20", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+返回 `{ "ok": true, "version": "0.7.0", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+
+- **音色记忆（声纹比对）**：`GET /voice-memory` 列出记忆；`POST /voice-memory/remember`（`name`、`note?`、`audioBase64|url`、`filename?`、`source?`）记住一个人的音色；`POST /voice-memory/compare`（`audioBase64|url`、`name?`、`threshold?`）与记忆比对；`POST /voice-memory/compare-pair`（`a`、`b`）直接比两段；`POST /voice-memory/forget`（`name`）删除。声纹由 ASR 服务 `POST /speaker/embedding` 用 ECAPA（默认 `speechbrain/spkrec-ecapa-voxceleb`，`SPEAKER=0` 关闭）提取，看的是说话人音色而不是音高；有伴奏时 `source: "auto"`（默认）先 Demucs 分离人声，人声轨能量占比 <1% 直接报未检测到明显人声，清唱/干声可用 `source: "original"`；按帧 RMS 去首尾静音，有效人声不足 1 秒（`SPEAKER_MIN_ACTIVE_SEC`）拒绝。主服务算余弦相似度，默认阈值 `SPEAKER_MATCH_THRESHOLD=0.50`（自标样本：同人长片段 0.62–0.91，异人 0.06–0.34；3–8 秒短语音同人只有 0.15–0.42，会偏低），结果只输出「像同一个人 / 不太像同一个人」+ 相似度，不确认身份；记忆文件在 `.ai-hear/voice-memory.json`（`VOICE_MEMORY_FILE` 可改），`SPEAKER_URL`（默认 `http://127.0.0.1:8790/speaker/embedding`）、`SPEAKER_TIMEOUT_MS`、`SPEAKER_MAX_SEC` 可调。
 
 - **古文纠错（可选）**：`POST /analyze` 传 `classical: true`（或 `classicalCorrection: true`）时，歌词来自 ASR 的部分会交给 OpenAI 兼容 LLM 做保守校对（只改同音字/形近字/生僻字与专名，不改写不补写）；成功时 `result.lyrics.classicalCorrected = true`、`result.asr.correctedText` 为纠正后全文、`result.asr.classicalCorrection` 记录 `{requested, applied, provider, model, changedLines, totalLines, reason, error}`；未配置 LLM 或请求失败时 `applied: false` 并附原因，分析仍正常返回原始 ASR 文本。配置环境变量：`AI_HEAR_LLM_URL` / `AI_HEAR_LLM_API_KEY` / `AI_HEAR_LLM_MODEL`（也可用 `CLASSICAL_CORRECT_*`；未指定 URL 时按 `DEEPSEEK_API_KEY` → DeepSeek、`OPENAI_API_KEY` → OpenAI 推断）。命令行 `node integrations/server/analyze.mjs <文件> --asr --classical` 同样可用。
 - `POST /prosody`：**语音输入用**。可选 `title`（篇名，`classical: true` 时作为 LLM 上下文）与 `classical: true`：把 `asr.segments[].text` 交给 `correctClassicalLines`，成功后替换 `prosody.text`，并按纠错后文本与映射后的词级时间戳重算 `prosody.characters`、`speechRate`、`emphasis` 与外层 `text`，同时在响应顶层返回 `correctedText` 与 `classicalCorrection`（含 `applied`、`changedLines`、`changedChars`、`originalChars`、`changedRatio`、`reason`/`error`）；`asr.text` 保持原始识别。纠错护栏：改动字数占原文超过 45%，或任意一行去标点后长度变化超过 `max(2, 30%)`，设 `applied: false`、`correctedText: null` 并保留原文 `prosody.text` 与原始统计；未配置 LLM 时跳过并说明原因。具体口径：请求体与 `/analyze` 同构（`audioBase64` 或 `url`），返回 `{ ok, text, prosody, asr }`。口径是语音而不是音乐：语速（整段与发声段内分开给）、停顿次数/时长/最长一次、音高（中位、音域 5–95 分位、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词。**不报调性、和弦、情感标签**——那些构念在朗读上没有意义。帧参数固定为 hop 1024、音高上限 600 Hz、开子八度修正；停顿判据是「比语音电平（RMS 90 分位）低 20 dB、持续 ≥0.25 秒」，首尾空白不算停顿。时长低于约 10 秒时 `loudness.trend` 不可靠。语音输入本身就是人声，这一路向 ASR 发 `speech: true`，ASR 会跳过 Demucs 人声分离与 VAD（`/transcribe` 也接受 `speech: true` 或 `demucs: false`）——短录音经分轨/VAD 削弱后 Whisper 容易把中文听成英文套话；语音输入也不复用英文歌词提示词 `WHISPER_PROMPT`，默认中文用简体中文语音提示（`WHISPER_SPEECH_PROMPT` 可覆盖），否则英文提示会把中文语音转成英文译文。MCP 工具名为 `analyze_prosody`。
@@ -332,7 +334,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.6.20",
+  "version": "0.7.0",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -359,6 +361,6 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.6.20`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.7.0`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
 
 推进规则：新增构念 / 新层走 minor，修 bug 与补端点走 patch；**发布前不允许留已知降级构念**（某条构念在真实入口上永远不可比，等同没实现）。服务重启后 `/health` 的版本要与记录里的 `analyzedBy` 一致；`impl` 只代表关系层，不代表测量侧。

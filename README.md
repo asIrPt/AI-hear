@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.6.20**
+> 当前版本：**0.7.0**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -15,11 +15,14 @@
 - **音色**：频谱质心、滚降、平坦度、带宽、频谱通量、过零率、谐波能量比、奇偶谐波比
 - **乐器推测**：结合频谱分布、谐波结构、起音瞬态与持续音特征，推测钢琴、吉他、弦乐、贝斯、管乐、合成器、鼓/打击乐等主要乐器及候选；ASR 服务可用时改用 AudioSet AST 模型按 10 秒逐段识别，输出“0:10–0:20 笛子/长笛”这样的乐器时间线，避免整曲平均把中段乐器冲淡。分轨默认用 `htdemucs_6s` 额外拆出吉他/钢琴两轨，减少“吉他听成钢琴”；分轨不可用时会退回整曲分类，此时 `instrumentTimelineSource=ast-whole`，摘要里会写「整曲分类：分轨不可用」
 - **人声分析**：`vocal: true` 时用 Demucs 分离人声轨，单独分析性别、音域、平均音高、颤音、气声比例与演唱情感，并按 10 秒窗给出**音区时间线**（低音区 / 中音区 / 高音区 / 双音区交替）。性别是整条轨的属性，只判一次：看音区 5% 分位（稳定唱到的最低音）落在哪——< 150 Hz（≈D3，男高音常用最低音 C3 上方一个半音）判男声，> 195 Hz（≈G3，女低音常用最低音 E3 上方约三个半音）判女声，中间的 150–195 Hz 是两性重叠区，一律输出“中性/未定”；双音区交替覆盖过半窗口时同样未定（此时下限只反映较低的那个声部）。音区边界用音名锚点 A3 = 220 Hz、A4 = 440 Hz，不随曲目移动。“双音区交替”只说明这里有两个高度在来回切换，不声称两个人在唱——单靠基频分不出对唱与旋律在两个和弦音之间往返。分位点、阈值、音区边界都登记在 `integrations/server/vocal-construct.mjs` 的构念表里，`rev` 随结果输出，改数字必须升 rev。若音高稳定段（±50 音分内保持 ≥0.3 秒）占比不到一半，判为**说唱/念白**：此时音高轨迹由辅音和鼓点串音主导，音区时间线与声部结论都不输出，只报 `style: "说唱/念白"` 和原因。分离出的人声轨若被 AST 判成弦乐/管乐/钢琴等持续音乐器，会输出“未检测到明显人声（人声轨更像弦乐）”并附 `likelyInstrument`；清唱会跳过乐器结论直接用原音频分析，`vocal_source=mix|original` 可强制来源。结论带 `genderEvidence`（下限音名与 Hz、分位点、阈值、双音区占比、`voicedShare`、判据版本 `profileRev`）。判断“这条轨到底有没有人声”用的是 `voicedShare`：**分母只数发声帧**（过静音阈值的帧才参与音高检测），不是全曲帧数——用全曲帧数等于拿“素材里有多少停顿”去否证人声，3 秒语音、前奏很长的歌都会被误判成没有人声（`rev2` 修的就是这个）。纯音乐会直接判成“未检测到明显人声”
+- **音色记忆（声纹比对）**：用 ECAPA 说话人嵌入（默认 `speechbrain/spkrec-ecapa-voxceleb`）记住/比较一个人的音色，看的是说话人声纹而不是音高；有伴奏时默认先 Demucs 分离人声轨再提嵌入，纯清唱/干声可用 `source: "original"` 跳过分离。`POST /voice-memory/remember` 记住，`POST /voice-memory/compare` 与记忆比对，`POST /voice-memory/compare-pair` 直接比两段；结果只给「像同一个人 / 不太像同一个人」与余弦相似度，不确认身份。默认阈值 `0.50`（`SPEAKER_MATCH_THRESHOLD`），按自标样本调：同人长片段约 0.62–0.91，异人约 0.06–0.34；短录音（几秒）和唱/说差异会明显拉低相似度
 - **频谱走势**：按时间窗计算频谱质心与高频能量曲线，输出趋势、波动、峰值位置和归一化签名；签名按各自均值归一化，适合区分平均值相同但走势不同的变奏
 - **旋律走向**：音高轮廓、级进/跳进比例、音程分布、音符密度
 - **和声走向**：和弦识别、罗马数字进行（如 `I → V → vi → IV`）、调内/变化音比例
 - **节奏与力度**：BPM、起音密度、节奏规整度、渐强/渐弱
 - **情感推断**：愉悦度、唤醒度、紧张度、温暖度，以及欢快明亮/温柔抒情/忧郁感伤等倾向；头名与次名差距小于 8 分时视为并列，文本里同时给出两个标签（`ambiguous=true`）
+- **噪声门控**：频谱平坦度高、几乎没有稳定音高且调性置信度低（或没有音高/谐波、调性置信度低）时，结果标 `noise.detected = true`（`label: "非音乐/噪声"`，附平坦度、有声帧占比、调性置信度）；摘要不再输出硬算的调性/速度/情感/乐器标签，只保留音色与频谱走势
+- **环境声/声音事件**：把 AudioSet 里的非乐器标签归为中文事件（电钻、脚步、狗叫、车流、鸟叫、猫叫、雨声、雷声、风声、水声、警报、掌声、咳嗽、键盘、风扇/空调、钟声、敲击、虫鸣、动物），在摘要输出「声音事件」「声音事件时间线」，结构化字段为 `instruments.events` 与 `instrumentTimeline[].events`；只有组内最佳标签进入原始 top2 才采用，避免白噪声被 `Waterfall` 误标成水声；阈值可用 `SOUND_EVENT_MIN_SCORE` 调整（默认 0.05）
 - **极短素材**：时长不足 8 秒（4 小节 4/4 拍 @ 120 BPM，约一个乐句）时，结果里多一个 `shortClip` 字段与一句说明——调性靠和弦统计、情绪靠音色与节奏统计，短于一个乐句这些量都还在但没有统计意义，只标注、不屏蔽
 - **歌词对齐**：解析 LRC，逐句对齐旋律、和弦、响度
 - **语气分析**：`POST /prosody`（MCP 工具 `analyze_prosody`）把测量换成语音口径——语速（整段与发声段内分开给）、停顿次数与时长、音高起伏（中位音高 / 音域 / 波动 / 轮廓 / 句尾）、音量变化与重音词。给语音输入用：ASR 只告诉你「说了什么」，它额外告诉你「怎么说的」。这一路不报调性、和弦与情感标签——那些是音乐构念，套在朗读上没有意义
@@ -43,7 +46,7 @@ ai-hear/
 ├─ voice-input/             # 独立的本机热键语音输入（设置窗口 + 宿主，不绑定 Trae）
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.6.20）
+├─ VERSION                  # 仓库版本（0.7.0）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -439,7 +442,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.6.20","ffmpeg":true}
+{"ok":true,"version":"0.7.0","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -480,7 +483,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.6.20","ffmpeg":true}
+{"ok":true,"version":"0.7.0","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -592,7 +595,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 ```json
 {
   "ok": true,
-  "version": "0.6.20",
+  "version": "0.7.0",
   "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
   "correctedText": null,
   "classicalCorrection": null,
@@ -620,6 +623,50 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 - **不报调性、和弦与情感标签**：那些是音乐构念，套在朗读上没有意义。
 - **短语音**：语音输入（`speech: true`）遇到 Whisper 常见的字幕套话/提示词泄漏（如「字幕志愿者」「请用简体中文字幕」）会自动改用无提示词重试；重试仍命中，或整段平均置信度低于 0.30 时返回空文本，前端显示「未识别到语音内容」，避免把乱码插进输入框。极短、很轻或只有半句话的音频仍可能识别失败，建议至少说 1 秒以上。
 - 时长低于约 10 秒时 `loudness.trend`（渐强/渐弱）不可靠，它是对整段做线性回归。
+
+### 音色记忆（声纹比对）
+
+看的是说话人声纹，不靠音高：ASR 服务（8790）的 `POST /speaker/embedding` 用 ECAPA 提取嵌入，主服务（8787）负责记住声纹、算余弦相似度，并用谨慎措辞给出结论（只说「像同一个人 / 不太像同一个人」，不确认身份）。
+
+```bash
+# 记住一个人的音色（audioBase64 与 url 二选一；有伴奏时默认先 Demucs 分离人声）
+curl -s http://127.0.0.1:8787/voice-memory/remember -H 'content-type: application/json' \
+  -d '{"name":"歌手A","audioBase64":"...","filename":"a.mp3","source":"auto"}'
+
+# 拿一段新音频和记忆比对（name 可选，只看某个人）
+curl -s http://127.0.0.1:8787/voice-memory/compare -H 'content-type: application/json' \
+  -d '{"audioBase64":"...","filename":"b.mp3"}'
+
+# 不经过记忆，直接比两段
+curl -s http://127.0.0.1:8787/voice-memory/compare-pair -H 'content-type: application/json' \
+  -d '{"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}'
+
+curl -s http://127.0.0.1:8787/voice-memory          # 列出已记住的声纹（不含向量）
+curl -s http://127.0.0.1:8787/voice-memory/forget -H 'content-type: application/json' -d '{"name":"歌手A"}'
+```
+
+返回示例：
+
+```json
+{
+  "ok": true,
+  "verdict": "像同一个人",
+  "similarity": 0.659,
+  "matchedName": "歌手A",
+  "threshold": 0.5,
+  "matches": [{ "name": "歌手A", "similarity": 0.659, "verdict": "像同一个人" }],
+  "query": { "model": "speechbrain/spkrec-ecapa-voxceleb", "dim": 192, "source": "vocals", "activeSec": 11.6 },
+  "note": "声纹相似度只作参考，不代表身份确认；同一个人唱与说、清唱与带伴奏、录音长短都会影响相似度"
+}
+```
+
+口径与阈值：
+
+- **有伴奏先分离**：`source: "auto"`（默认）会用 Demucs 分离人声轨；人声轨能量占比低于 1% 时直接报「未检测到明显人声」，不硬提声纹。清唱或干声可传 `source: "original"` 跳过分离。
+- **有效人声**：按帧 RMS 裁掉首尾静音，有效时长不足 1 秒（`SPEAKER_MIN_ACTIVE_SEC`）会拒绝，提示声纹不可靠。
+- **阈值**：默认 `SPEAKER_MATCH_THRESHOLD=0.50`。用自标样本实测：同一个人长片段（歌声 0.655–0.874，讲解语音 0.851–0.911），不同人 0.06–0.343；同一个人带伴奏混音经 Demucs 分离后 vs 清唱人声轨 0.825。3–8 秒短语音同人只有 0.15–0.42，会偏低，建议用 10 秒以上清晰人声。
+- **只报倾向**：≥ 阈值为「像同一个人」，否则「不太像同一个人」；不要说成确定身份。声纹记忆文件在 `.ai-hear/voice-memory.json`（`VOICE_MEMORY_FILE` 可改），默认只存本机。
+- 相关环境变量：`SPEAKER=0` 关闭、`SPEAKER_MODEL`（默认 ECAPA，可换 SpeechBrain 兼容模型）、`SPEAKER_SAVEDIR`、`SPEAKER_URL`（默认 `http://127.0.0.1:8790/speaker/embedding`）、`SPEAKER_TIMEOUT_MS`（默认 180000）、`SPEAKER_MIN_ACTIVE_SEC`、`SPEAKER_MAX_SEC`（默认 120）。
 
 ### Node 调用示例
 
@@ -889,19 +936,19 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.6.20**，见根目录 `VERSION`。
+当前仓库版本 **0.7.0**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.6.20
-- `integrations/server/package.json`：0.6.20
-- `integrations/asr`：0.6.20
-- Koishi / Discord / Telegram / WeChat 适配器：0.6.20
-- Mirai 插件描述：0.6.20
-- `integrations/deepseek-harness`：0.6.20
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.6.20
-- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.6.20
-- `integrations/workbuddy`：0.6.20
-- `trae-plugin`：0.6.20
-- `manifest.json` / `AGENTS.md`：0.6.20
+- `package.json`（分析内核）：0.7.0
+- `integrations/server/package.json`：0.7.0
+- `integrations/asr`：0.7.0
+- Koishi / Discord / Telegram / WeChat 适配器：0.7.0
+- Mirai 插件描述：0.7.0
+- `integrations/deepseek-harness`：0.7.0
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.7.0
+- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.7.0
+- `integrations/workbuddy`：0.7.0
+- `trae-plugin`：0.7.0
+- `manifest.json` / `AGENTS.md`：0.7.0
 
 ## 已知限制
 
