@@ -19,9 +19,11 @@ const MEMORY_FILE = process.env.VOICE_MEMORY_FILE || path.join(STATE_DIR, 'voice
 const SPEAKER_URL = process.env.SPEAKER_URL || 'http://127.0.0.1:8790/speaker/embedding';
 const SPEAKER_TIMEOUT_MS = Number(process.env.SPEAKER_TIMEOUT_MS) || 180000;
 const MATCH_THRESHOLD = clampThreshold(process.env.SPEAKER_MATCH_THRESHOLD, 0.5);
+const RELIABLE_SEC = Number(process.env.SPEAKER_RELIABLE_SEC) || 10;
+const UNCERTAIN_MARGIN = Number(process.env.SPEAKER_UNCERTAIN_MARGIN) || 0.1;
 const MAX_AUDIO = 40 * 1024 * 1024;
 const NOTE =
-  '声纹相似度只作参考，不代表身份确认；同一个人唱与说、清唱与带伴奏、录音长短都会影响相似度';
+  '声纹相似度只作参考，不代表身份确认；同一个人唱与说、清唱与带伴奏、录音长短都会影响相似度；有效人声较短或分数接近阈值时会标「拿不准」';
 
 function clampThreshold(value, fallback) {
   const number = Number(value);
@@ -153,6 +155,7 @@ function publicProfile(profile) {
     durationSec: profile.durationSec ?? null,
     activeSec: profile.activeSec ?? null,
     vocalShare: profile.vocalShare ?? null,
+    warning: profile.warning || null,
   };
 }
 
@@ -164,11 +167,25 @@ function queryMeta(data) {
     durationSec: data.durationSec ?? null,
     activeSec: data.activeSec ?? null,
     vocalShare: data.vocalShare ?? null,
+    warning: data.warning || null,
   };
 }
 
-function verdictFor(similarity, threshold = MATCH_THRESHOLD) {
-  return similarity != null && similarity >= threshold ? '像同一个人' : '不太像同一个人';
+/**
+ * 谨慎结论：≥ 阈值才是「像同一个人」；
+ * 分数低于阈值但有效人声不足 10 秒，或落在阈值下方 0.1 的模糊区，统一标「拿不准」。
+ */
+function verdictFor(similarity, threshold = MATCH_THRESHOLD, options = {}) {
+  if (similarity == null) return { verdict: '拿不准', uncertain: true };
+  if (similarity >= threshold) return { verdict: '像同一个人', uncertain: false };
+  const shortest = Math.min(
+    Number.isFinite(options.queryActiveSec) ? options.queryActiveSec : Infinity,
+    Number.isFinite(options.profileActiveSec) ? options.profileActiveSec : Infinity,
+  );
+  if (shortest < RELIABLE_SEC || similarity >= threshold - UNCERTAIN_MARGIN) {
+    return { verdict: '拿不准', uncertain: true };
+  }
+  return { verdict: '不太像同一个人', uncertain: false };
 }
 
 /** 记住一个人的声纹；同名覆盖，保留原 id 和 createdAt */
@@ -194,6 +211,7 @@ export async function rememberVoice({ name, note = '', input, source = 'auto' } 
     durationSec: data.durationSec ?? null,
     activeSec: data.activeSec ?? null,
     vocalShare: data.vocalShare ?? null,
+    warning: data.warning || null,
     embedding: data.embedding,
   };
   if (index >= 0) memory.profiles[index] = profile;
@@ -248,15 +266,33 @@ export async function compareVoice({ input, source = 'auto', name = '', threshol
         : '声纹记忆为空：先用 /voice-memory/remember 记住至少一个人的音色',
     );
   }
+  const currentModel = data.model || null;
+  const compatible = profiles.filter(
+    (profile) => profile.model && currentModel && profile.model === currentModel,
+  );
+  const incompatible = profiles.filter(
+    (profile) => !profile.model || !currentModel || profile.model !== currentModel,
+  );
+  if (!compatible.length) {
+    const oldModels = [...new Set(incompatible.map((profile) => profile.model || '未知模型'))].join('、');
+    throw new Error(
+      `记忆里的声纹模型与当前不一致（记忆：${oldModels}，当前：${currentModel || '未知模型'}），请重新 remember 或切回原模型`,
+    );
+  }
   const effectiveThreshold = clampThreshold(threshold, MATCH_THRESHOLD);
-  const matches = profiles
+  const matches = compatible
     .map((profile) => {
       const similarity = cosineSimilarity(data.embedding, profile.embedding);
+      const result = verdictFor(similarity, effectiveThreshold, {
+        queryActiveSec: data.activeSec,
+        profileActiveSec: profile.activeSec,
+      });
       return {
         name: profile.name,
         note: profile.note || '',
         similarity: round3(similarity),
-        verdict: verdictFor(similarity, effectiveThreshold),
+        verdict: result.verdict,
+        uncertain: result.uncertain,
       };
     })
     .filter((item) => item.similarity != null)
@@ -266,10 +302,13 @@ export async function compareVoice({ input, source = 'auto', name = '', threshol
   return {
     ok: true,
     verdict: top.verdict,
+    uncertain: top.uncertain,
     similarity: top.similarity,
     matchedName: top.name,
     threshold: effectiveThreshold,
+    reliableSec: RELIABLE_SEC,
     matches: matches.slice(0, 5),
+    skippedProfiles: incompatible.map((profile) => profile.name),
     query: queryMeta(data),
     note: NOTE,
   };
@@ -280,14 +319,25 @@ export async function compareVoicePair({ a, b, threshold } = {}) {
   if (!a || !b) throw new Error('需要 a 和 b 两段音频（各自包含 audioBase64 或 url）');
   const [audioA, audioB] = await Promise.all([resolveAudio(a, 'a'), resolveAudio(b, 'b')]);
   const [dataA, dataB] = await Promise.all([requestEmbedding(audioA), requestEmbedding(audioB)]);
+  if (!dataA.model || !dataB.model || dataA.model !== dataB.model) {
+    throw new Error(
+      `两段音频使用的声纹模型不一致（a：${dataA.model || '未知'}，b：${dataB.model || '未知'}），无法比较`,
+    );
+  }
   const similarity = cosineSimilarity(dataA.embedding, dataB.embedding);
   if (similarity == null) throw new Error('声纹向量维度不一致，无法比较');
   const effectiveThreshold = clampThreshold(threshold, MATCH_THRESHOLD);
+  const result = verdictFor(similarity, effectiveThreshold, {
+    queryActiveSec: dataA.activeSec,
+    profileActiveSec: dataB.activeSec,
+  });
   return {
     ok: true,
-    verdict: verdictFor(similarity, effectiveThreshold),
+    verdict: result.verdict,
+    uncertain: result.uncertain,
     similarity: round3(similarity),
     threshold: effectiveThreshold,
+    reliableSec: RELIABLE_SEC,
     a: queryMeta(dataA),
     b: queryMeta(dataB),
     note: NOTE,

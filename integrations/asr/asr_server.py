@@ -569,31 +569,46 @@ def extract_speaker_embedding(path, work_dir, source="auto"):
     chosen = mix_audio
     chosen_source = "original"
     vocal_share = None
+    warning = None
 
-    if source != "original" and DEMUCS_ENABLED:
-        demucs_input = os.path.join(work_dir, "speaker44k.wav")
-        run_ffmpeg_to_wav(path, demucs_input, 44100, 2)
-        vocal_path = separate_vocals(demucs_input, work_dir)
-        if vocal_path:
-            vocal16k = os.path.join(work_dir, "speaker-vocal16k.wav")
-            run_ffmpeg_to_wav(vocal_path, vocal16k, 16000, 1)
-            vocal_audio, _ = sf.read(vocal16k, dtype="float32")
-            if vocal_audio.ndim > 1:
-                vocal_audio = vocal_audio.mean(axis=1)
-            n = min(len(vocal_audio), len(mix_audio))
-            if n > 0:
-                v_rms = float(np.sqrt(np.mean(vocal_audio[:n] ** 2) + 1e-12))
-                m_rms = float(np.sqrt(np.mean(mix_audio[:n] ** 2) + 1e-12))
-                vocal_share = (v_rms / m_rms) ** 2 if m_rms > 1e-9 else 0.0
-                if source == "vocals" or vocal_share >= 0.01:
-                    chosen = vocal_audio
-                    chosen_source = "vocals"
-                elif vocal_share < 0.01:
-                    raise RuntimeError(
-                        f"未检测到明显人声（人声轨能量占比 {vocal_share * 100:.2f}%），无法提取声纹"
-                    )
-        elif source == "vocals":
-            raise RuntimeError("Demucs 未输出人声轨")
+    if source != "original":
+        if not DEMUCS_ENABLED:
+            if source == "vocals":
+                raise RuntimeError(
+                    "Demucs 已关闭（DEMUCS=0），无法分离人声轨；请改用 source=original 或开启 Demucs"
+                )
+            warning = "Demucs 已关闭（DEMUCS=0），source=auto 直接使用原音频；带伴奏时声纹可能不准"
+        else:
+            try:
+                demucs_input = os.path.join(work_dir, "speaker44k.wav")
+                run_ffmpeg_to_wav(path, demucs_input, 44100, 2)
+                vocal_path = separate_vocals(demucs_input, work_dir)
+                if vocal_path:
+                    vocal16k = os.path.join(work_dir, "speaker-vocal16k.wav")
+                    run_ffmpeg_to_wav(vocal_path, vocal16k, 16000, 1)
+                    vocal_audio, _ = sf.read(vocal16k, dtype="float32")
+                    if vocal_audio.ndim > 1:
+                        vocal_audio = vocal_audio.mean(axis=1)
+                    n = min(len(vocal_audio), len(mix_audio))
+                    if n > 0:
+                        v_rms = float(np.sqrt(np.mean(vocal_audio[:n] ** 2) + 1e-12))
+                        m_rms = float(np.sqrt(np.mean(mix_audio[:n] ** 2) + 1e-12))
+                        vocal_share = (v_rms / m_rms) ** 2 if m_rms > 1e-9 else 0.0
+                        if source == "vocals" or vocal_share >= 0.01:
+                            chosen = vocal_audio
+                            chosen_source = "vocals"
+                        else:
+                            raise RuntimeError(
+                                f"未检测到明显人声（人声轨能量占比 {vocal_share * 100:.2f}%），无法提取声纹"
+                            )
+                elif source == "vocals":
+                    raise RuntimeError("Demucs 未输出人声轨")
+                else:
+                    warning = "Demucs 未输出人声轨，已退回原音频；带伴奏时声纹可能不准"
+            except Exception as exc:
+                if source == "vocals" or "未检测到明显人声" in str(exc):
+                    raise
+                warning = f"人声分离失败（{exc}），已退回原音频；带伴奏时声纹可能不准"
 
     trimmed, active_sec = trim_active_audio(chosen, sample_rate)
     if active_sec < SPEAKER_MIN_ACTIVE_SEC or len(trimmed) == 0:
@@ -630,6 +645,7 @@ def extract_speaker_embedding(path, work_dir, source="auto"):
         "activeSec": round(active_sec, 2),
         "source": chosen_source,
         "vocalShare": round(vocal_share, 4) if vocal_share is not None else None,
+        "warning": warning,
         "device": "cpu",
         "note": "声纹向量用于比较音色相似度，不用于确认身份",
     }

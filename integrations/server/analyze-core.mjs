@@ -51,7 +51,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.7.0 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.7.1 (+https://github.com/asIrPt/ai-hear)';
 /**
  * 歌词源顺序。每个源都可以单独关掉——这类接口随时会加登录或改签名，
  * 坏一个不该拖垮整条取词链。默认 LRCLIB（无鉴权、结构稳定）+ 网易云 + QQ 音乐（中文覆盖好）。
@@ -1419,9 +1419,15 @@ export async function analyzeBuffer({
     let alignment = lrc && String(lrc).trim() ? alignLyrics(analysis, parseLRC(lrc)) : null;
     let asrResult = null;
     let lyricsLookup = null;
+    const noiseDetected = Boolean(analysis.noise && analysis.noise.detected);
+    if (noiseDetected) {
+      // 噪声门控命中后不再查在线歌词、也不跑 ASR：否则 Whisper 会在噪声上编词，再被当成歌词写进摘要
+      alignment = null;
+      lyricsLookup = { matched: false, skipped: 'noise' };
+    }
 
     // 视频自带的人工字幕轨：文本与时间轴都是现成的，比任何识别都可靠
-    if (!alignment && subtitleLrc && String(subtitleLrc).trim()) {
+    if (!alignment && !noiseDetected && subtitleLrc && String(subtitleLrc).trim()) {
       alignment = alignLyrics(analysis, parseLRC(subtitleLrc));
       if (alignment) {
         alignment.source = 'subtitles';
@@ -1430,7 +1436,7 @@ export async function analyzeBuffer({
     }
 
     // 没有歌词来源时，再尝试在线歌词库
-    if (!alignment) {
+    if (!alignment && !noiseDetected) {
       try {
         const found = await lookupLyrics({ title, artist, filename, duration: analysis.duration });
         if (found && found.lrc) {
@@ -1457,7 +1463,7 @@ export async function analyzeBuffer({
       }
     }
 
-    if (!alignment && asr) {
+    if (!alignment && asr && !noiseDetected) {
       // 简介里的歌词比 ASR 准（省下的都是“电量听成点亮”这类同音错字），
       // 但它没有时间轴：用 ASR 的句子起点给它配时间，文字一个都不改。
       const knownLines = parseDescriptionLyrics(lyricsText);
@@ -1766,7 +1772,7 @@ function buildText(result) {
       `情感：${emotionLabel}（愉悦 ${d.valence} / 唤醒 ${d.arousal} / 紧张 ${d.tension} / 温暖 ${d.warmth}）`,
     );
   }
-  if (result.lyrics) {
+  if (result.lyrics && !noise) {
     const source =
       result.lyrics.source === 'asr'
         ? result.lyrics.classicalCorrected
