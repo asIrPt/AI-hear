@@ -25,6 +25,13 @@ import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+# 必须在任何 huggingface_hub / transformers / speechbrain 导入之前设置：
+# huggingface_hub 在 import 时就把 HF_ENDPOINT 读成常量，晚设置会继续连 huggingface.co 卡住。
+# setdefault 保留用户显式配置；国内直连不畅时默认走镜像。
+os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
 FFMPEG = os.environ.get("FFMPEG_PATH") or "ffmpeg"
 HOST = os.environ.get("ASR_HOST", "127.0.0.1")
 PORT = int(os.environ.get("ASR_PORT", "8790"))
@@ -487,9 +494,7 @@ def get_speaker_model():
         if SPEAKER_MODEL_INSTANCE is not None:
             return SPEAKER_MODEL_INSTANCE
         try:
-            os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
-            os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
-            os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+            # HF_ENDPOINT 等已在本模块顶部、任何 huggingface_hub 导入前设置好
             from speechbrain.inference.speaker import EncoderClassifier
             from speechbrain.utils.fetching import LocalStrategy
 
