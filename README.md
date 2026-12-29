@@ -1,5 +1,7 @@
 # ai-hear
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/asirpt-ai-hear-6p97up?v=1cf0f7e76354b7e7baf43bf9f669c0a7)](https://m8ven.ai/mcp/asirpt-ai-hear-6p97up?s=readme)
+
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
 > 当前版本：**0.7.4**
