@@ -1,6 +1,6 @@
 {
   "name": "music-analyzer",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "纯 JavaScript 音乐分析库：音高、调性、音色、旋律、和声、节奏、情感与 LRC 对齐",
   "type": "module",
   "main": "music-analyzer.js",
@@ -9,6 +9,9 @@
     ".": "./music-analyzer.js"
   },
   "sideEffects": false,
+  "scripts": {
+    "test": "node --test tests/mcp-tools.test.mjs integrations/server/noise-gate.test.mjs integrations/server/prosody-core.test.mjs integrations/server/sound-events.test.mjs"
+  },
   "files": [
     "music-analyzer.js"
   ],

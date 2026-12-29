@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.7.3';
+const VERSION = '0.7.4';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -379,6 +379,12 @@ server.registerTool(
   'music_analyzer_health',
   {
     title: '音乐分析服务状态',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     description: '检查本机 ai-hear 分析服务是否可用，返回版本与 ffmpeg 状态。',
     inputSchema: {
       endpoint: z.string().optional().describe('分析服务地址，默认读取 MUSIC_ANALYZER_URL'),
@@ -396,6 +402,12 @@ server.registerTool(
   'music_analyzer_start',
   {
     title: '启动音乐分析服务',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     description:
       '在本机后台启动 ai-hear 分析服务（需要已安装 integrations/server 的依赖）。返回启动后的健康状态。',
     inputSchema: {
@@ -416,6 +428,12 @@ server.registerTool(
   'analyze_music',
   {
     title: '分析音乐',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
     description:
       '分析音频/视频的调性、旋律、和声、节奏、音色与情感；没有 LRC 时先查在线歌词库，再看视频简介里有没有贴歌词，最后才用本地 ASR 识别并对齐。低置信度歌词句末会标（?）。默认用 Demucs 分离人声并单独分析音域、颤音、气声与演唱情感。支持 WAV、SILK、MP3、OGG 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。传 file_path 分析本地文件，传 url 让服务端自己抓（直链，或 B站/YouTube/抖音等页面，页面需要 yt-dlp）。可选 classical:true 对 ASR 识别出的文言文/古诗文做 LLM 纠错（需配置 LLM 环境变量，未配置时自动跳过）。返回的是测量数据，只用来帮你形成听感与判断：回复用户时只发感觉，不要发数据、数字或复述字段。',
     inputSchema: {
@@ -499,6 +517,12 @@ server.registerTool(
   'analyze_prosody',
   {
     title: '分析语音的语气（语速/停顿/音高起伏/音量变化）',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
     description:
       '分析一段语音的语气，而不是它说了什么。返回语速（整段与发声段内）、停顿次数与时长、音高（中位音高、音域、波动、轮廓、句尾）、音量（平均/动态/趋势）与重音词；ASR 只用于词级时间戳与字数，不返回转写全文。可选 classical:true 对 ASR 识别出的文言文/古诗文做 LLM 纠错（需配置 LLM 环境变量，未配置时自动跳过），此时会返回 correctedText 与 classicalCorrection，并按纠错后文本重算字数/语速/重音词；title 可传篇名作为上下文。语音输入走这个工具：它给出的“怎么说的”是纯文本 ASR 拿不到的。测量数据只用来帮你感受语气，回复用户时只发感觉，不要贴数值或字段。',
     inputSchema: {
@@ -535,6 +559,12 @@ server.registerTool(
   'query_analysis',
   {
     title: '按时间段查询分析细节',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     description:
       '只取指定秒段的分析细节：该段的时间窗（调性/和弦/响度/亮度）、乐器段、频谱曲线点、歌词句。首次查询会先跑一次分析并缓存（同一文件后续查询不再重算），这样整首的逐窗数据不必每次都塞进对话。返回的是局部测量数据：用于支撑你的描述，不要把窗口数组原样贴给用户。',
     inputSchema: {
@@ -595,6 +625,12 @@ server.registerTool(
   'compare_tracks',
   {
     title: '跨曲关系比较',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     description:
       '比较两首曲子的测量量，输出“谁在哪个时段占优、何时交接”，不产出情感标签与分数。每个构念给绝对量与轨内百分位两条表示；两者不一致的区间会尝试归因（电平或 EQ 偏移/动态处理/编码或采样差异/未归因）。结果带构念、实现与容差版本，空结果会给出最小可检出效应 MDE。请把结论讲成两首歌的关系与听感差异，不要贴原始结构。',
     inputSchema: {

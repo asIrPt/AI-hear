@@ -4,11 +4,18 @@
  */
 import { analyzeMusic, analyzeProsody, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.7.3';
+const VERSION = '0.7.4';
 
 const TOOLS = [
   {
     name: 'analyze_music',
+    title: '分析音乐/音频',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
     description:
       '分析音频/视频的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时先查在线歌词库，再看视频简介里有没有贴歌词，最后才用本地 ASR 自动识别并配时间轴。支持 WAV、SILK、MP3、OGG、FLAC 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。传 file_path 分析本地文件，传 url 让插件自己抓（直链，或 B站/YouTube/抖音等页面，页面需要 yt-dlp）。可选 classical:true 对 ASR 识别出的文言文/古诗文做 LLM 纠错（需配置 LLM 环境变量，未配置时自动跳过）。返回的是测量数据，只用来帮你形成听感与判断：回复用户时只发感觉，不要发数据、数字或复述字段。',
     inputSchema: {
@@ -68,6 +75,13 @@ const TOOLS = [
   },
   {
     name: 'analyze_prosody',
+    title: '分析语音语气',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
     description:
       '分析一段语音的语气（语速、停顿、音高起伏、音量变化、重音词），不是转写它说了什么。ASR 只用于词级时间戳与字数，不返回转写全文。可选 classical:true 对 ASR 识别出的文言文/古诗文做 LLM 纠错（需配置 LLM 环境变量，未配置时自动跳过），此时会返回 correctedText 与 classicalCorrection，并按纠错后文本重算字数/语速/重音词；title 可传篇名作为上下文。测量数据只用来帮你感受语气，回复用户时只发感觉，不要贴数值或字段。',
     inputSchema: {
@@ -105,6 +119,13 @@ const TOOLS = [
   },
   {
     name: 'music_analyzer_health',
+    title: '检查音乐分析服务',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     description: '检查音乐分析能力是否可用，返回版本、ffmpeg 状态与 Node 版本。',
     inputSchema: {
       type: 'object',
