@@ -4,7 +4,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.7.4**
+> 当前版本：**0.7.5**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -32,7 +32,7 @@
 - **本机语音输入**：`voice-input/` 是独立的 Windows 热键语音输入工具（不绑定 Trae）——全局热键录音，结束后做 ASR 转写 + 语气分析 + 保存录音，按设置窗口勾选的内容（`[语音转写]` / `[语气分析]` / `[录音已保存：路径]`）插入当前窗口；支持自定义热键、麦克风、最长录音与是否自动粘贴
 - **格式支持**：WAV、SILK（QQ/微信语音）内置解码；MP3/OGG/FLAC/M4A/AMR 等音频和 MP4/MOV/MKV/WEBM 等视频容器通过 ffmpeg 解码（视频自动抽音轨）
 - **链接直听**：给一个 URL 就能听——直链自己下载，B站/YouTube/抖音等页面交给 yt-dlp 解析出音频再分析（`/analyze` 传 `url`，MCP 工具传 `url`；各 bot 适配器收到用户链接也会原样转发给服务端，只有平台附件由 bot 自己下载）
-- **MCP 工具注解与测试**：Trae（`trae-plugin/server/main.mjs`）与 DeepSeek Harness / WorkBuddy / 命令行智能体（`integrations/deepseek-harness/server.mjs`）的全部工具都带 `title` 与 `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）；根目录 `npm test` 会启动两个 stdio MCP server 校验 `tools/list` 里的注解，并跑噪声门控、音高轮廓与声音事件测试
+- **MCP 工具注解与测试**：Trae（`trae-plugin/server/main.mjs`）与 DeepSeek Harness / WorkBuddy / 命令行智能体（`integrations/deepseek-harness/server.mjs`）的全部工具都带 `title` 与 `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）；分析、查询、比较类工具会按需在本机拉起分析服务、写日志/临时文件并访问 HTTP 服务，因此标 `readOnlyHint: false`、`openWorldHint: true`，只有纯检查类工具标为只读。根目录 `npm test` 会启动两个 stdio MCP server 校验 `tools/list` 里的注解，并跑噪声门控、音高轮廓与声音事件测试
 
 ## 仓库结构
 
@@ -49,7 +49,7 @@ ai-hear/
 ├─ voice-input/             # 独立的本机热键语音输入（设置窗口 + 宿主，不绑定 Trae）
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.7.4）
+├─ VERSION                  # 仓库版本（0.7.5）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -446,7 +446,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.7.4","ffmpeg":true}
+{"ok":true,"version":"0.7.5","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -487,7 +487,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.7.4","ffmpeg":true}
+{"ok":true,"version":"0.7.5","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -599,7 +599,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 ```json
 {
   "ok": true,
-  "version": "0.7.4",
+  "version": "0.7.5",
   "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
   "correctedText": null,
   "classicalCorrection": null,
@@ -943,19 +943,19 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.7.4**，见根目录 `VERSION`。
+当前仓库版本 **0.7.5**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.7.4
-- `integrations/server/package.json`：0.7.4
-- `integrations/asr`：0.7.4
-- Koishi / Discord / Telegram / WeChat 适配器：0.7.4
-- Mirai 插件描述：0.7.4
-- `integrations/deepseek-harness`：0.7.4
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.7.4
-- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.7.4
-- `integrations/workbuddy`：0.7.4
-- `trae-plugin`：0.7.4
-- `manifest.json` / `AGENTS.md`：0.7.4
+- `package.json`（分析内核）：0.7.5
+- `integrations/server/package.json`：0.7.5
+- `integrations/asr`：0.7.5
+- Koishi / Discord / Telegram / WeChat 适配器：0.7.5
+- Mirai 插件描述：0.7.5
+- `integrations/deepseek-harness`：0.7.5
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.7.5
+- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.7.5
+- `integrations/workbuddy`：0.7.5
+- `trae-plugin`：0.7.5
+- `manifest.json` / `AGENTS.md`：0.7.5
 
 ## 已知限制
 

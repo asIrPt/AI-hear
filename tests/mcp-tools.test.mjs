@@ -65,12 +65,18 @@ function assertToolAnnotations(tool) {
 }
 
 const EXPECTED_HINTS = {
+  music_analyzer_health: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  music_analyzer_start: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  analyze_music: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  analyze_prosody: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  query_analysis: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  compare_tracks: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+};
+
+// Trae 版完全本地运行：health 只检查本机 ffmpeg，不联网
+const TRAE_EXPECTED_HINTS = {
+  ...EXPECTED_HINTS,
   music_analyzer_health: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  music_analyzer_start: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  analyze_music: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-  analyze_prosody: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-  query_analysis: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  compare_tracks: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 };
 
 test('Trae MCP 工具都带 title 与 annotations，health 可调用', async () => {
@@ -89,7 +95,7 @@ test('Trae MCP 工具都带 title 与 annotations，health 可调用', async () 
     );
     for (const tool of tools) {
       assertToolAnnotations(tool);
-      assert.deepEqual(tool.annotations, EXPECTED_HINTS[tool.name]);
+      assert.deepEqual(tool.annotations, TRAE_EXPECTED_HINTS[tool.name]);
     }
     const health = await session.request('tools/call', {
       name: 'music_analyzer_health',

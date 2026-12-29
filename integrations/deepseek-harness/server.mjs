@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.7.4';
+const VERSION = '0.7.5';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -383,7 +383,7 @@ server.registerTool(
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
-      openWorldHint: false,
+      openWorldHint: true,
     },
     description: '检查本机 ai-hear 分析服务是否可用，返回版本与 ffmpeg 状态。',
     inputSchema: {
@@ -406,7 +406,7 @@ server.registerTool(
       readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,
-      openWorldHint: false,
+      openWorldHint: true,
     },
     description:
       '在本机后台启动 ai-hear 分析服务（需要已安装 integrations/server 的依赖）。返回启动后的健康状态。',
@@ -429,7 +429,7 @@ server.registerTool(
   {
     title: '分析音乐',
     annotations: {
-      readOnlyHint: true,
+      readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,
       openWorldHint: true,
@@ -518,7 +518,7 @@ server.registerTool(
   {
     title: '分析语音的语气（语速/停顿/音高起伏/音量变化）',
     annotations: {
-      readOnlyHint: true,
+      readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,
       openWorldHint: true,
@@ -560,10 +560,10 @@ server.registerTool(
   {
     title: '按时间段查询分析细节',
     annotations: {
-      readOnlyHint: true,
+      readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,
-      openWorldHint: false,
+      openWorldHint: true,
     },
     description:
       '只取指定秒段的分析细节：该段的时间窗（调性/和弦/响度/亮度）、乐器段、频谱曲线点、歌词句。首次查询会先跑一次分析并缓存（同一文件后续查询不再重算），这样整首的逐窗数据不必每次都塞进对话。返回的是局部测量数据：用于支撑你的描述，不要把窗口数组原样贴给用户。',
@@ -626,10 +626,10 @@ server.registerTool(
   {
     title: '跨曲关系比较',
     annotations: {
-      readOnlyHint: true,
+      readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,
-      openWorldHint: false,
+      openWorldHint: true,
     },
     description:
       '比较两首曲子的测量量，输出“谁在哪个时段占优、何时交接”，不产出情感标签与分数。每个构念给绝对量与轨内百分位两条表示；两者不一致的区间会尝试归因（电平或 EQ 偏移/动态处理/编码或采样差异/未归因）。结果带构念、实现与容差版本，空结果会给出最小可检出效应 MDE。请把结论讲成两首歌的关系与听感差异，不要贴原始结构。',

@@ -4,14 +4,14 @@
  */
 import { analyzeMusic, analyzeProsody, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.7.4';
+const VERSION = '0.7.5';
 
 const TOOLS = [
   {
     name: 'analyze_music',
     title: '分析音乐/音频',
     annotations: {
-      readOnlyHint: true,
+      readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,
       openWorldHint: true,
@@ -77,7 +77,7 @@ const TOOLS = [
     name: 'analyze_prosody',
     title: '分析语音语气',
     annotations: {
-      readOnlyHint: true,
+      readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,
       openWorldHint: true,
