@@ -13,6 +13,8 @@ The plugin exposes an MCP server named `ai-hear`. Tool names may be prefixed by 
 
 - `ai-hear_analyze_music`
 - `ai-hear_analyze_prosody`
+- `ai-hear_embed_audio`
+- `ai-hear_audio_similarity`
 - `ai-hear_music_analyzer_health`
 
 If the exact names differ, list the available tools first.
@@ -49,6 +51,14 @@ Analyze **how** a voice recording sounds (prosody), not what it says. Arguments:
 Use this for voice recordings, speech, or singing prosody (e.g. a saved recording path from voice input or a `.wav/.mp3/.m4a` file). It returns speech rate, pauses, pitch movement, loudness and emphasized words. If the ASR service is not running, it still returns the non-lexical prosody measurements.
 
 Local voice input recordings are saved under `<repo>/.ai-hear/voice/voice-*.mp3` (the standalone `voice-input/` hotkey tool is not tied to Trae; its settings window chooses whether to insert `[语音转写]`, `[语气分析]` and `[录音已保存：<path>]` into the active window). When a user message contains `[录音已保存：<path>]`, that path is a real local recording you can pass to `analyze_prosody` or, if they were singing or playing music, to `analyze_music`.
+
+### `embed_audio`
+
+Turn an audio/video file or URL into a 768-dim L2-normalized general audio embedding (AST AudioSet pooled representation) for retrieval, clustering or feeding downstream models. Arguments: `file_path` or `url` (one of them). Requires the local ASR service on port 8790 with the AST model loaded; returns `model`, `dim`, `embedding`, `durationSec`, `windows`, `note`. It is a general acoustic-semantic embedding — not a speaker voiceprint and not human-labelled semantic tags.
+
+### `audio_similarity`
+
+Compare two audio clips by cosine similarity of their general audio embeddings (`-1..1`, 1 = identical). Arguments: `a_file_path` / `a_url` and `b_file_path` / `b_url` (one per side). Returns `similarity`, `distance`, `model`, `dim`, `a`, `b`. Use for finding similar clips/covers/material; not a substitute for `analyze_music` or structural comparison.
 
 ### `music_analyzer_health`
 

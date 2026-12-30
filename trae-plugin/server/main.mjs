@@ -2,9 +2,9 @@
  * 极简 MCP stdio server（无第三方依赖），供 Trae 插件直接调用。
  * 只实现 Tools：initialize / tools/list / tools/call / ping。
  */
-import { analyzeMusic, analyzeProsody, healthInfo } from './analyzer.mjs';
+import { analyzeMusic, analyzeProsody, healthInfo, embedAudio, compareAudioSimilarity } from './analyzer.mjs';
 
-const VERSION = '0.8.3';
+const VERSION = '0.10.0';
 
 const TOOLS = [
   {
@@ -128,6 +128,54 @@ const TOOLS = [
     },
   },
   {
+    name: 'embed_audio',
+    title: '提取音频嵌入向量',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    description:
+      '把一段音频转成通用音频嵌入向量（AST AudioSet 池化表示，768 维、L2 归一化），可直接喂给下游模型做检索、聚类或相似度计算；返回 embedding 数组与模型、维度、时长、窗口数等元信息。向量描述的是声学语义，不是声纹，也不等同于人工语义标签。需要本机 ASR 服务 8790 已启动并加载 AST 模型。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file_path: {
+          type: 'string',
+          description: '音频/视频文件的绝对路径；与 url 二选一',
+        },
+        url: {
+          type: 'string',
+          description: '媒体直链或平台页面链接；与 file_path 二选一',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'audio_similarity',
+    title: '比较音频相似度',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    description:
+      '比较两段音频的通用音频嵌入余弦相似度（-1~1，越接近 1 越相似；同一段音频应接近 1，重编码/剪辑/混音版本通常会低一些）。每侧传 file_path 或 url；适用于找相似片段、翻唱或同一素材，不等同于音乐构念比较（analyze_music）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        a_file_path: { type: 'string', description: '第一段音频/视频的绝对路径；与 a_url 二选一' },
+        a_url: { type: 'string', description: '第一段音频的直链或平台页面链接；与 a_file_path 二选一' },
+        b_file_path: { type: 'string', description: '第二段音频/视频的绝对路径；与 b_url 二选一' },
+        b_url: { type: 'string', description: '第二段音频的直链或平台页面链接；与 b_file_path 二选一' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'music_analyzer_health',
     title: '检查音乐分析服务',
     annotations: {
@@ -238,6 +286,27 @@ async function callTool(name, args) {
       return { content };
     } catch (err) {
       return errorResult(`分析失败：${err && err.message ? err.message : err}`);
+    }
+  }
+  if (name === 'embed_audio') {
+    try {
+      const data = await embedAudio(args && args.file_path, args && args.url);
+      return textResult(JSON.stringify(data));
+    } catch (err) {
+      return errorResult(`音频嵌入失败：${err && err.message ? err.message : err}`);
+    }
+  }
+  if (name === 'audio_similarity') {
+    try {
+      const data = await compareAudioSimilarity(
+        args && args.a_file_path,
+        args && args.a_url,
+        args && args.b_file_path,
+        args && args.b_url,
+      );
+      return textResult(JSON.stringify(data));
+    } catch (err) {
+      return errorResult(`音频相似度比较失败：${err && err.message ? err.message : err}`);
     }
   }
   return errorResult(`未知工具：${name}`);

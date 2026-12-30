@@ -5,6 +5,9 @@ HTTP 接口保持稳定：
   POST /transcribe   {"audioBase64": "...", "filename": "song.mp3", "language": "zh"?}
   POST /instruments  {"audioBase64": "...", "filename": "song.mp3"}
                      → 按 10 秒窗口返回乐器时间线（AudioSet AST）
+  POST /audio/embedding
+                     {"audioBase64": "...", "filename": "song.mp3"}
+                     → 通用音频嵌入（AST 隐状态均值池化，768 维 L2 归一化），供检索/聚类/比对
   POST /vocal        {"audioBase64": "...", "filename": "song.mp3"}
                      → Demucs 分离人声轨，返回 16k 单声道 WAV 的 Base64
 
@@ -118,6 +121,17 @@ INSTRUMENT_STEMS_ENABLED = os.environ.get("INSTRUMENT_STEMS", "1").strip().lower
 )
 # 乐器分轨默认用 6 轨模型，额外拆出 guitar / piano，减少吉他误判成钢琴
 INSTRUMENT_STEM_MODEL = os.environ.get("INSTRUMENT_STEM_MODEL") or "htdemucs_6s"
+# 通用音频嵌入（「耳朵」）：复用 AST 模型隐状态均值池化，不需要额外下载模型；
+# 长音频按窗口分段求向量再平均，超过窗口上限时均匀采样覆盖整首。
+AUDIO_EMBEDDING_ENABLED = os.environ.get("AUDIO_EMBEDDING", "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
+AUDIO_EMBEDDING_WINDOW_SEC = float(os.environ.get("AUDIO_EMBEDDING_WINDOW_SEC") or 10)
+AUDIO_EMBEDDING_MAX_WINDOWS = max(1, int(os.environ.get("AUDIO_EMBEDDING_MAX_WINDOWS") or 30))
+AUDIO_EMBEDDING_MIN_SEC = float(os.environ.get("AUDIO_EMBEDDING_MIN_SEC") or 0.5)
 
 VOSK_MODEL = None
 WHISPER_MODEL_INSTANCE = None
@@ -1079,6 +1093,89 @@ def classify_instrument_chunk(part):
     }
 
 
+def extract_audio_embedding(path, work_dir):
+    """提取整段音频的通用嵌入向量（AST AudioSet 隐状态均值池化，L2 归一化）。"""
+    import numpy as np
+    import soundfile as sf
+    import torch
+
+    if not AUDIO_EMBEDDING_ENABLED:
+        raise RuntimeError("音频嵌入功能已关闭（AUDIO_EMBEDDING=0）")
+
+    wav_path = os.path.join(work_dir, "embedding16k.wav")
+    run_ffmpeg_to_wav(path, wav_path, 16000, 1)
+    audio, sample_rate = sf.read(wav_path, dtype="float32")
+    if audio.ndim > 1:
+        audio = audio.mean(axis=1)
+    duration = len(audio) / sample_rate
+    if duration <= 0:
+        raise RuntimeError("音频为空")
+    if duration < AUDIO_EMBEDDING_MIN_SEC:
+        raise RuntimeError(
+            f"音频太短（{duration:.2f} 秒，至少需要 {AUDIO_EMBEDDING_MIN_SEC:.1f} 秒）"
+        )
+
+    model, feature_extractor, _labels, device = get_instrument_model()
+    window_samples = max(1, int(max(1.0, AUDIO_EMBEDDING_WINDOW_SEC) * sample_rate))
+    total_windows = max(1, (len(audio) + window_samples - 1) // window_samples)
+    if total_windows <= AUDIO_EMBEDDING_MAX_WINDOWS:
+        starts = [index * window_samples for index in range(total_windows)]
+    elif AUDIO_EMBEDDING_MAX_WINDOWS <= 1:
+        starts = [0]
+    else:
+        last_start = max(0, len(audio) - window_samples)
+        starts = [
+            int(round(index * last_start / (AUDIO_EMBEDDING_MAX_WINDOWS - 1)))
+            for index in range(AUDIO_EMBEDDING_MAX_WINDOWS)
+        ]
+
+    vectors = []
+    with INSTRUMENT_LOCK, torch.no_grad():
+        for start in starts:
+            part = audio[start : start + window_samples]
+            if len(part) < max(1, int(AUDIO_EMBEDDING_MIN_SEC * sample_rate)):
+                continue
+            inputs = feature_extractor(part, sampling_rate=16000, return_tensors="pt")
+            inputs = {key: value.to(device) for key, value in inputs.items()}
+            pooled = None
+            base_model = getattr(model, "audio_spectrogram_transformer", None)
+            if base_model is not None:
+                try:
+                    pooled = base_model(**inputs).pooler_output
+                except Exception:
+                    pooled = None
+            if pooled is None:
+                # 老版本 transformers 没有 audio_spectrogram_transformer 时退回隐状态均值池化
+                outputs = model(**inputs, output_hidden_states=True)
+                if outputs.hidden_states is None:
+                    raise RuntimeError("AST 模型没有返回可用的池化输出，无法提取音频嵌入")
+                pooled = outputs.hidden_states[-1].mean(dim=1)
+            pooled = pooled.squeeze(0).detach().cpu().numpy().astype(np.float32)
+            norm = float(np.linalg.norm(pooled))
+            if norm > 0:
+                pooled = pooled / norm
+            vectors.append(pooled)
+
+    if not vectors:
+        raise RuntimeError("没有足够的有效音频窗口")
+    embedding = np.mean(np.stack(vectors, axis=0), axis=0)
+    norm = float(np.linalg.norm(embedding))
+    if norm > 0:
+        embedding = embedding / norm
+
+    return {
+        "model": INSTRUMENT_MODEL,
+        "dim": int(embedding.shape[0]),
+        "embedding": [round(float(value), 6) for value in embedding],
+        "normalized": True,
+        "durationSec": round(duration, 2),
+        "windows": len(vectors),
+        "windowSec": round(max(1.0, AUDIO_EMBEDDING_WINDOW_SEC), 2),
+        "device": device,
+        "note": "通用音频嵌入（AST 池化表示，768 维 L2 归一化），用于相似度检索/聚类；不等同于人工语义标签",
+    }
+
+
 # 人声轨自身的乐器分类窗口：与乐器时间线同粒度，便于对照
 VOCAL_STEM_WINDOW_SEC = 10.0
 
@@ -1416,10 +1513,24 @@ def instrument_health():
     }
 
 
+def embedding_health():
+    return {
+        "enabled": AUDIO_EMBEDDING_ENABLED,
+        "model": INSTRUMENT_MODEL,
+        "loaded": INSTRUMENT_MODEL_INSTANCE is not None,
+        "device": INSTRUMENT_DEVICE_RESOLVED,
+        "windowSec": max(1.0, AUDIO_EMBEDDING_WINDOW_SEC),
+        "maxWindows": AUDIO_EMBEDDING_MAX_WINDOWS,
+        "minSec": AUDIO_EMBEDDING_MIN_SEC,
+        "error": INSTRUMENT_LOAD_ERROR,
+    }
+
+
 def health_payload():
     base = {
         "ok": True,
         "instruments": instrument_health(),
+        "audioEmbedding": embedding_health(),
         "speaker": speaker_health(),
     }
     if BACKEND == "whisper":
@@ -1478,7 +1589,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
-        if path not in ("/transcribe", "/instruments", "/vocal", "/speaker/embedding"):
+        if path not in (
+            "/transcribe",
+            "/instruments",
+            "/vocal",
+            "/speaker/embedding",
+            "/audio/embedding",
+        ):
             self._send(404, {"ok": False, "error": "Not found"})
             return
         if path == "/speaker/embedding" and not SPEAKER_ENABLED:
@@ -1489,6 +1606,9 @@ class Handler(BaseHTTPRequestHandler):
                     "error": "声纹功能未启用：Vosk 轻量安装默认关闭（安装 speechbrain torch torchaudio 并设 SPEAKER=1，或改用 Whisper 后端）",
                 },
             )
+            return
+        if path == "/audio/embedding" and not AUDIO_EMBEDDING_ENABLED:
+            self._send(503, {"ok": False, "error": "音频嵌入功能已关闭（AUDIO_EMBEDDING=0）"})
             return
 
         work_dir = None
@@ -1515,6 +1635,8 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/instruments":
                 result = analyze_instruments(input_path, work_dir)
+            elif path == "/audio/embedding":
+                result = extract_audio_embedding(input_path, work_dir)
             elif path == "/vocal":
                 result = extract_vocals(input_path, work_dir)
             elif path == "/speaker/embedding":

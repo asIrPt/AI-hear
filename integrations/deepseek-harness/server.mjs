@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.8.3';
+const VERSION = '0.10.0';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -325,6 +325,91 @@ async function compareFiles(fileA, fileB, endpoint) {
     return data.result;
   } catch (err) {
     if (err && err.name === 'AbortError') throw new Error('比较超时（600 秒）');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** /analyze 地址换成 /audio/embedding */
+function audioEmbeddingUrl(endpoint) {
+  const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
+  return value.endsWith('/analyze')
+    ? `${value.slice(0, -'/analyze'.length)}/audio/embedding`
+    : `${value}/audio/embedding`;
+}
+
+/** /analyze 地址换成 /audio/similarity */
+function audioSimilarityUrl(endpoint) {
+  const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
+  return value.endsWith('/analyze')
+    ? `${value.slice(0, -'/analyze'.length)}/audio/similarity`
+    : `${value}/audio/similarity`;
+}
+
+async function readAudioInput(filePath, mediaUrl, label = '音频') {
+  const link = typeof mediaUrl === 'string' ? mediaUrl.trim() : '';
+  if (link && filePath) throw new Error(`${label} 的 file_path 与 url 只能二选一`);
+  if (link) return { url: link };
+  if (!filePath) throw new Error(`需要 ${label} 的 file_path 或 url`);
+  return readSide(filePath);
+}
+
+async function embedAudioFile(filePath, mediaUrl, endpoint) {
+  const target = endpoint || DEFAULT_ENDPOINT;
+  const health = await ensureService(target);
+  if (!health) {
+    throw new Error(
+      `分析服务不可用：${audioEmbeddingUrl(target)}。请先调用 music_analyzer_start，或运行 node integrations/server/server.mjs / docker compose up -d`,
+    );
+  }
+  const source = await readAudioInput(filePath, mediaUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 360000);
+  try {
+    const response = await fetch(audioEmbeddingUrl(target), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify(source),
+    });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || '音频嵌入服务返回异常');
+    return data;
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new Error('音频嵌入超时（360 秒）');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function compareAudioFiles(aInput, bInput, endpoint) {
+  const target = endpoint || DEFAULT_ENDPOINT;
+  const health = await ensureService(target);
+  if (!health) {
+    throw new Error(
+      `分析服务不可用：${audioSimilarityUrl(target)}。请先调用 music_analyzer_start，或运行 node integrations/server/server.mjs / docker compose up -d`,
+    );
+  }
+  const [a, b] = await Promise.all([
+    readAudioInput(aInput.file_path, aInput.url, 'a'),
+    readAudioInput(bInput.file_path, bInput.url, 'b'),
+  ]);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 480000);
+  try {
+    const response = await fetch(audioSimilarityUrl(target), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({ a, b }),
+    });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || '音频相似度服务返回异常');
+    return data;
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new Error('音频相似度比较超时（480 秒）');
     throw err;
   } finally {
     clearTimeout(timer);
@@ -690,6 +775,68 @@ server.registerTool(
   async ({ file_a, file_b, endpoint }) => {
     try {
       const result = await compareFiles(file_a, file_b, endpoint);
+      return textResult(JSON.stringify(result));
+    } catch (err) {
+      return errorResult(err && err.message ? err.message : String(err));
+    }
+  },
+);
+
+server.registerTool(
+  'embed_audio',
+  {
+    title: '提取音频嵌入向量',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    description:
+      '把一段音频转成通用音频嵌入向量（AST AudioSet 池化表示，768 维、L2 归一化），可直接喂给下游模型做检索、聚类或相似度计算；返回 embedding 数组与模型、维度、时长、窗口数等元信息。注意力向量描述的是声学语义，不是声纹，也不等同于人工语义标签。',
+    inputSchema: {
+      file_path: z.string().optional().describe('音频/视频文件的绝对路径；与 url 二选一'),
+      url: z.string().optional().describe('媒体直链或平台页面链接；与 file_path 二选一'),
+      endpoint: z.string().optional().describe('可选，分析服务地址，默认读取 MUSIC_ANALYZER_URL'),
+    },
+  },
+  async ({ file_path, url: mediaUrl, endpoint }) => {
+    try {
+      const result = await embedAudioFile(file_path, mediaUrl, endpoint);
+      return textResult(JSON.stringify(result));
+    } catch (err) {
+      return errorResult(err && err.message ? err.message : String(err));
+    }
+  },
+);
+
+server.registerTool(
+  'audio_similarity',
+  {
+    title: '比较音频相似度',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    description:
+      '比较两段音频的通用音频嵌入余弦相似度（-1~1，越接近 1 越相似；同一段音频应接近 1，重编码/剪辑/混音版本通常会低一些）。每侧传 file_path 或 url；适用于找相似片段、翻唱或同一素材，不等同于音乐构念比较（compare_tracks）。',
+    inputSchema: {
+      a_file_path: z.string().optional().describe('第一段音频/视频的绝对路径；与 a_url 二选一'),
+      a_url: z.string().optional().describe('第一段音频的直链或平台页面链接；与 a_file_path 二选一'),
+      b_file_path: z.string().optional().describe('第二段音频/视频的绝对路径；与 b_url 二选一'),
+      b_url: z.string().optional().describe('第二段音频的直链或平台页面链接；与 b_file_path 二选一'),
+      endpoint: z.string().optional().describe('可选，分析服务地址，默认读取 MUSIC_ANALYZER_URL'),
+    },
+  },
+  async ({ a_file_path, a_url, b_file_path, b_url, endpoint }) => {
+    try {
+      const result = await compareAudioFiles(
+        { file_path: a_file_path, url: a_url },
+        { file_path: b_file_path, url: b_url },
+        endpoint,
+      );
       return textResult(JSON.stringify(result));
     } catch (err) {
       return errorResult(err && err.message ? err.message : String(err));

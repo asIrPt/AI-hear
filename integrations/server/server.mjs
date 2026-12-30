@@ -46,6 +46,17 @@
  *     }
  *     语音口径：语速 / 停顿 / 音高起伏 / 音量变化 / 重音，
  *     不报调性、和弦与情感标签；响应 { ok, text, prosody, correctedText, classicalCorrection, asr }
+ *   POST /audio/embedding
+ *     { "audioBase64": "...", "url": "https://...", "filename": "song.mp3" }  // audioBase64 与 url 二选一
+ *     返回 { ok, version, model, dim, embedding, normalized, durationSec, windows, ... }
+ *     通用音频嵌入（AST AudioSet 池化表示，768 维 L2 归一化），供检索/聚类/模型接入
+ *   POST /audio/similarity
+ *     { "a": { "audioBase64"|"url", "filename" }, "b": { ... } }
+ *     返回 { ok, version, similarity, distance, model, dim, a, b }，余弦相似度
+ *   POST /stream?sampleRate=16000&frameSize=2048&hopSize=512&bands=32&format=int16le
+ *     请求体持续灌入原始 PCM 分片（默认 16k 单声道 int16le）；响应 application/x-ndjson，
+ *     逐帧输出 {type:"frame", seq, time, rms, db, pitch, chroma, timbre, bands, key?, tempo?}
+ *   WS   /stream（同参数）          二进制帧发送 PCM，文本帧收帧 JSON；支持 {type:"config"/"reset"/"ping"}
  *   GET  /voice-memory              列出已记住的声纹（不含向量）
  *   POST /voice-memory/remember     { name, note?, audioBase64|url, filename?, source? }
  *   POST /voice-memory/compare      { audioBase64|url, filename?, source?, name?, threshold? }
@@ -80,10 +91,12 @@ import {
   listVoiceMemory,
   forgetVoice,
 } from './voice-memory.mjs';
+import { embedAudio, compareAudio } from './audio-embedding.mjs';
+import { handleStreamPost, handleStreamUpgrade } from './stream-server.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.8.3';
+const VERSION = '0.10.0';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 /** /compare 要同时收两个文件（base64 后约 1.4 倍），单独放宽请求体上限 */
@@ -133,6 +146,11 @@ const server = http.createServer(async (req, res) => {
   }
 
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+
+  if (req.method === 'POST' && url.pathname === '/stream') {
+    handleStreamPost(req, res, url, VERSION);
+    return;
+  }
 
   if (req.method === 'GET' && url.pathname === '/health') {
     return send(res, 200, { ok: true, version: VERSION, ffmpeg: ffmpegAvailable });
@@ -322,6 +340,32 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (req.method === 'POST' && url.pathname === '/audio/embedding') {
+    try {
+      const payload = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const result = await embedAudio({
+        audioBase64: payload.audioBase64,
+        url: payload.url,
+        filename: payload.filename,
+      });
+      return send(res, 200, { version: VERSION, ...result });
+    } catch (err) {
+      console.error('[audio/embedding]', err);
+      return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/audio/similarity') {
+    try {
+      const payload = JSON.parse((await readBody(req, MAX_COMPARE_BODY)).toString('utf8') || '{}');
+      const result = await compareAudio(payload.a, payload.b);
+      return send(res, 200, { version: VERSION, ...result });
+    } catch (err) {
+      console.error('[audio/similarity]', err);
+      return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+    }
+  }
+
   if (req.method === 'GET' && url.pathname === '/voice-memory') {
     try {
       return send(res, 200, { version: VERSION, ...listVoiceMemory() });
@@ -466,6 +510,10 @@ const server = http.createServer(async (req, res) => {
 });
 
 ffmpegAvailable = await hasFfmpeg();
+
+server.on('upgrade', (req, socket, head) => {
+  handleStreamUpgrade(req, socket, head, VERSION);
+});
 
 server.listen(PORT, HOST, () => {
   console.log(`music-analyzer server: http://${HOST}:${PORT}`);

@@ -4,7 +4,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.8.3**
+> 当前版本：**0.10.0**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -32,8 +32,10 @@
 - **本机语音输入**：`voice-input/` 是独立的 Windows 热键语音输入工具（不绑定 Trae）——全局热键录音，结束后做 ASR 转写 + 语气分析 + 保存录音，按设置窗口勾选的内容（`[语音转写]` / `[语气分析]` / `[录音已保存：路径]`）插入当前窗口；支持自定义热键、麦克风、最长录音与是否自动粘贴
 - **格式支持**：WAV、SILK（QQ/微信语音）内置解码；MP3/OGG/FLAC/M4A/AMR 等音频和 MP4/MOV/MKV/WEBM 等视频容器通过 ffmpeg 解码（视频自动抽音轨）
 - **链接直听**：给一个 URL 就能听——直链自己下载，B站/YouTube/抖音等页面交给 yt-dlp 解析出音频再分析（`/analyze` 传 `url`，MCP 工具传 `url`；各 bot 适配器收到用户链接也会原样转发给服务端，只有平台附件由 bot 自己下载）
-- **MCP 工具注解与测试**：Trae（`trae-plugin/server/main.mjs`）与 DeepSeek Harness / WorkBuddy / 命令行智能体（`integrations/deepseek-harness/server.mjs`）的全部工具都带 `title` 与 `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）；分析、查询、比较类工具会按需在本机拉起分析服务、写日志/临时文件并访问 HTTP 服务，因此标 `readOnlyHint: false`、`openWorldHint: true`，只有纯检查类工具标为只读。根目录 `npm test` 会启动两个 stdio MCP server 校验 `tools/list` 里的注解，并跑噪声门控、音高轮廓、声音事件与可视化测试
+- **MCP 工具注解与测试**：Trae（`trae-plugin/server/main.mjs`）与 DeepSeek Harness / WorkBuddy / 命令行智能体（`integrations/deepseek-harness/server.mjs`）的全部工具都带 `title` 与 `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）；分析、查询、比较类工具会按需在本机拉起分析服务、写日志/临时文件并访问 HTTP 服务，因此标 `readOnlyHint: false`、`openWorldHint: true`，只有纯检查类工具标为只读。根目录 `npm test` 会启动两个 stdio MCP server 校验 `tools/list` 里的注解，并跑噪声门控、音高轮廓、声音事件、可视化与流式分析测试
 - **可视化图像（频谱图 / 音高轨迹 / 钢琴卷帘）**：`POST /visualize` 一次生成三张 1000×500 图——频谱图（ffmpeg `showspectrumpic`，JPEG，带时间秒刻度、对数频率 Hz 刻度与 dB 色标；老版本 ffmpeg 不认识 `fscale` 时会自动退回 `legend=1` 旧参数，再不行退回不带图例，保证不会因刻度把频谱图弄挂）、音高轨迹（逐帧音高线 + 音名/秒刻度，PNG）、钢琴卷帘（按半音行画旋律音符块，左侧钢琴键盘，PNG）。音高轨迹先做 3 点中值去毛刺、低清晰度八度误判折回邻近音区，并用 2%–98% 分位裁剪显示音域；卷帘会去掉碎片音、合并相邻同音。两者追踪的是**主导基频**，不是复调转谱：音高可靠度结合清晰度、跳动、音符密度与持续伴奏和弦判断（单人语音/清唱即使音高起伏也不会被标成复调），偏复调时图右上角标 `APPROX: POLYPHONIC`、低置信标 `LOW CONFIDENCE`，`/visualize` 返回 `pitchQuality`（`level`/`polyphonic`/`reasons`/`metrics`），MCP 附图说明也会提醒“仅供参考、不是逐音转谱”；`types` 可只选其中几张，`/spectrogram` 仍保留只取频谱图。MCP 的 `analyze_music` 传 `image: true` 会附带这三张图，`image_types` 可只取其中几张；音高轨迹与钢琴卷帘用纯 JS 画 PNG，不依赖 canvas 或额外 npm 包
+- **通用音频嵌入「耳朵」**：`POST /audio/embedding` 把整段音频转成 768 维 L2 归一化向量（ASR 服务 AST AudioSet 池化表示，复用已加载的 AST 模型，不额外下载模型），可直接接入模型/检索器/聚类；长音频按 10 秒窗口分段提取后平均，超过 30 个窗口（`AUDIO_EMBEDDING_MAX_WINDOWS`）时均匀采样覆盖全曲。`POST /audio/similarity` 直接返回两段音频嵌入的余弦相似度；MCP 工具为 `embed_audio` 与 `audio_similarity`（DeepSeek Harness 与 Trae 插件均提供）。`AUDIO_EMBEDDING=0` 可关闭；需要 ASR 的 Whisper/transformers 环境（Vosk 轻量安装没有 torch/transformers）
+- **实时流式分析**：`POST /stream`（chunked HTTP，响应 `application/x-ndjson`）或 `WS /stream`（WebSocket，二进制帧送 PCM、文本帧收 JSON）接收原始 PCM 分片（默认 16kHz 单声道 int16le，可调 `sampleRate` / `frameSize` / `hopSize` / `bands`，`format=f32le` 支持 Float32），逐帧输出音高（MIDI/音名/频率/音分/清晰度）、响度（rms/dB）、色度、音色与对数频段 `bands`，并按时间更新实时调性 `key` 与粗略 `tempo`（BPM）。每个连接独立状态、互不影响；核心 `StreamAnalyzer` 在 `music-analyzer.js` 里，浏览器/Node 均可复用。MCP stdio 是请求-响应，不用于长连接流式；实时场景请直接连 8787 的 HTTP/WS
 
 ## 仓库结构
 
@@ -50,7 +52,7 @@ ai-hear/
 ├─ voice-input/             # 独立的本机热键语音输入（设置窗口 + 宿主，不绑定 Trae）
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.8.3）
+├─ VERSION                  # 仓库版本（0.10.0）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -220,6 +222,8 @@ node setup.mjs
 - `mcp__ai-hear__music_analyzer_start`
 - `mcp__ai-hear__query_analysis`
 - `mcp__ai-hear__compare_tracks`
+- `mcp__ai-hear__embed_audio`
+- `mcp__ai-hear__audio_similarity`
 
 工具返回的是测量数据，只用来帮 Agent 听懂音乐。MCP `initialize` 的 `instructions` 要求 Agent：**只发感觉、不发数据**——用自然语言讲听到的画面、情绪、气质、律动和结构，像分享一次听歌体验；不要主动输出 JSON、字段名、逐窗数组或调性/BPM/百分比/dB/秒数/置信度等测量数字（这些只留在心里支撑感受）；只有用户明确追问技术细节时才给必要的少量结论，仍不要贴结构化数据；需要细节用 `query_analysis` 按秒取。同时提醒 Agent：**这不是工作，就是一个享受的过程**。
 
@@ -324,6 +328,8 @@ node trae-plugin/setup.mjs
 
 - `analyze_music`：参数 `file_path` 或 `url`（二选一，`url` 为直链或平台页面），可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`（默认 `compact`）、`vocal`（默认 false）、`vocal_source`、`classical`（默认 false，对 ASR 文言文做可选 LLM 纠错）
 - `analyze_prosody`：分析语音的语气（语速/停顿/音高起伏/音量变化/重音词），参数 `file_path`，可选 `asr`（默认 true）、`asr_url`、`language`、`classical`（默认 false，对 ASR 文言文做可选 LLM 纠错）、`title`（篇名，纠错上下文）；ASR 只用于词级时间戳与字数，不返回转写全文（`classical: true` 且纠错成功时额外返回 `correctedText` 与 `classicalCorrection`）
+- `embed_audio`：把音频/视频转成 768 维通用音频嵌入向量，参数 `file_path` 或 `url`（二选一）；需要本机 ASR 服务 8790 已启动并加载 AST 模型
+- `audio_similarity`：比较两段音频的嵌入余弦相似度，参数 `a_file_path` / `a_url`、`b_file_path` / `b_url`（每侧二选一）
 - `music_analyzer_health`：检查 ffmpeg / Node 状态
 
 插件的 MCP `instructions` 与 `skills/ai-hear/SKILL.md` 要求 Trae 里的 AI **只发感觉、不发数据**：不主动输出 JSON、字段名或测量数字，用自然语言分享听到的画面与情绪；只有用户明确追问技术细节时才给少量结论。同时提醒 AI：这不是工作，就是一个享受的过程。
@@ -447,7 +453,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.8.3","ffmpeg":true}
+{"ok":true,"version":"0.10.0","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -488,7 +494,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.8.3","ffmpeg":true}
+{"ok":true,"version":"0.10.0","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -607,6 +613,40 @@ curl -s http://127.0.0.1:8787/analyze -H 'content-type: application/json' \
 
 响应 `{ ok, version, images: { spectrogram?, pitch?, pianoRoll? }, pitchQuality? }`，每张图带 `mimeType / imageBase64 / width / height / bytes`；部分图失败（例如没装 ffmpeg 时频谱图失败）仍返回其余图，并在 `errors` 里按类型给出原因；全部失败才返回 500。频谱图与 `/spectrogram` 一样走 ffmpeg 的 `showspectrumpic`（JPEG），开 `legend=1` 画出时间秒刻度、对数频率刻度与 dB 色标，`fscale=log` 让低中频更舒展；标称 1000×500 时实际输出也是 1000×500（ffmpeg 会在内部绘图区外加约 260×128 的刻度边栏，且边栏宽度会随刻度文字长度浮动几像素；代码里先扣除边栏，末尾再用 `scale` 固定到请求尺寸并回读实际尺寸）。音高轨迹与钢琴卷帘由 `analyzeBuffer` 的轻量测量（不跑 ASR、分轨与乐器模型）在纯 JS 里画成 PNG；`pitchQuality` 给出 `level`（`high`/`medium`/`low`）、`polyphonic`、`reasons`（音高清晰度偏低、音高跳动频繁、音符碎片化等）与 `metrics`，提醒这两张图只反映**主导基频**，密集复调混音下不是逐音转谱。`/spectrogram` 仍保留，只取频谱图时可以用。
 
+### `POST /stream` 与 `WS /stream`（实时流式分析）
+
+把原始 PCM 分片持续灌入，服务端逐帧返回分析结果（每个连接独立状态）：
+
+- `POST /stream?sampleRate=16000&frameSize=2048&hopSize=512&bands=32&format=int16le`：请求体 chunked 原始 PCM，响应 `application/x-ndjson`，第一行 `{type:"ready",version,sampleRate,frameSize,hopSize,bands,format,frameIntervalSec,...}`，随后每帧一行 JSON，结束时 `{type:"done",frames,processedSec}`。
+- `WS /stream`（同 query 参数）：二进制帧发送 PCM 分片；文本帧返回同样格式的逐帧 JSON。也接受文本指令 `{type:"config",sampleRate,frameSize,hopSize,bands,format}`（重建分析器并回 ready）、`{type:"reset"}`、`{type:"ping"}`。
+
+参数：`sampleRate` 8000–96000（默认 16000）；`frameSize` 512–8192 的 2 的幂（默认 2048）；`hopSize` 64–frameSize（默认 512，16000/512 ≈ 31 帧/秒）；`bands` 0–128（默认 32，40Hz–Nyquist 对数分频段，0 关闭）；`format` `int16le`（默认）或 `f32le`。
+
+帧事件：
+
+```json
+{"type":"frame","seq":12,"time":0.384,"rms":0.3536,"db":-9,"peak":0.5,
+ "pitch":{"voiced":true,"midi":60,"note":"C4","frequency":261.6,"cents":0,"clarity":0.97},
+ "chroma":[0.96,0.02,0,0,0,0,0,0,0,0,0,0.02],
+ "timbre":{"centroidHz":263,"rolloffHz":310,"flatness":0.0012,"flux":0.02},
+ "bands":[0,0,0,0,0.2,0.8,0.1,0,0,0,0,0,0,0,0,0]}
+```
+
+`time` 是流内音频时间（秒）；`key`（`name/tonic/mode/confidence`）每约 0.6 秒更新一次、`tempo`（`bpm/confidence`）每约 0.8 秒更新一次，只在更新帧里出现。浏览器可用 Web Audio `AudioWorklet`/`ScriptProcessor` 把麦克风转成 16k 单声道 Int16 发到 `WS /stream`；Node 示例可参考 `tests/stream-core.test.mjs` 里的 `StreamAnalyzer` 用法。
+
+### `POST /audio/embedding` / `POST /audio/similarity`（通用音频嵌入「耳朵」）
+
+`POST /audio/embedding` 请求体与 `/analyze` 同构（`audioBase64` 与 `url` 二选一）：
+
+```bash
+curl -s http://127.0.0.1:8787/audio/embedding -H 'content-type: application/json' \
+  -d '{"audioBase64":"...","filename":"song.mp3"}'
+```
+
+响应：`{ ok, version, model, dim: 768, embedding: [...], normalized: true, durationSec, windows, windowSec, device, note }`。向量来自 ASR 服务 `POST /audio/embedding`（8790，AST AudioSet 池化表示，`AUDIO_EMBEDDING_WINDOW_SEC` 默认 10 秒窗口，长音频分段后平均再做 L2 归一化；`AUDIO_EMBEDDING_MAX_WINDOWS` 默认 30，超出时均匀采样覆盖全曲；`AUDIO_EMBEDDING=0` 关闭，健康检查里的 `audioEmbedding` 会显示模型与加载状态）。它是通用声学语义嵌入，可用于模型输入、相似度检索、聚类，**不是声纹**，也不等同于人工语义标签；需要 ASR 的 Whisper/transformers 环境（Vosk 轻量安装缺 torch/transformers 时会报错）。
+
+`POST /audio/similarity` 请求体 `{ "a": { "audioBase64"|"url", "filename" }, "b": { ... } }`，响应 `{ ok, version, similarity, distance, model, dim, a, b, note }`，`similarity` 是两段嵌入的余弦相似度（1 最接近，-1 最远；同一段音频为 1，同素材的重编码/剪辑/混音版本通常会低一些）。
+
 ### `POST /prosody`（语气分析）
 
 给语音输入用的端点：ASR 只给“说了什么”，这里额外给“怎么说的”。请求体和 `/analyze` 同构，`audioBase64` 与 `url` 二选一。语音输入本身就是人声，这一路向 ASR 发 `speech: true`，跳过 Demucs 人声分离与 VAD——短录音经分轨/VAD 削弱后 Whisper 容易把中文听成英文套话（`/transcribe` 也接受 `speech: true` 或 `demucs: false`）：
@@ -623,7 +663,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 ```json
 {
   "ok": true,
-  "version": "0.8.3",
+  "version": "0.10.0",
   "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
   "correctedText": null,
   "classicalCorrection": null,
@@ -967,19 +1007,19 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.8.3**，见根目录 `VERSION`。
+当前仓库版本 **0.10.0**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.8.3
-- `integrations/server/package.json`：0.8.3
-- `integrations/asr`：0.8.3
-- Koishi / Discord / Telegram / WeChat 适配器：0.8.3
-- Mirai 插件描述：0.8.3
-- `integrations/deepseek-harness`：0.8.3
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.8.3
-- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.8.3
-- `integrations/workbuddy`：0.8.3
-- `trae-plugin`：0.8.3
-- `manifest.json` / `AGENTS.md`：0.8.3
+- `package.json`（分析内核）：0.10.0
+- `integrations/server/package.json`：0.10.0
+- `integrations/asr`：0.10.0
+- Koishi / Discord / Telegram / WeChat 适配器：0.10.0
+- Mirai 插件描述：0.10.0
+- `integrations/deepseek-harness`：0.10.0
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.10.0
+- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.10.0
+- `integrations/workbuddy`：0.10.0
+- `trae-plugin`：0.10.0
+- `manifest.json` / `AGENTS.md`：0.10.0
 
 ## 已知限制
 

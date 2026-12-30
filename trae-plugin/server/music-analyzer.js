@@ -2855,3 +2855,238 @@ export class RealtimeAnalyzer {
     this._chromaAccum = null;
   }
 }
+
+/* ============================================================
+ * 原始 PCM 流式分析（服务端 / 实时流式入口复用）
+ * ============================================================ */
+
+const STREAM_DEFAULTS = Object.freeze({
+  sampleRate: 16000,
+  frameSize: 2048,
+  hopSize: 512,
+  minFrequency: 55,
+  maxFrequency: 2093,
+  a4: 440,
+  silenceRms: 0.004,
+  pitchClarityThreshold: 0.5,
+  bands: 32,
+  chromaDecay: 0.995,
+  keyUpdateSec: 0.6,
+  tempoUpdateSec: 0.8,
+});
+
+const roundStream = (value, digits = 3) =>
+  Number.isFinite(value) ? Number(value.toFixed(digits)) : null;
+
+function computeStreamBands(spectrum, sampleRate, bandCount) {
+  if (!spectrum || !spectrum.length || !(bandCount > 0)) return null;
+  const bins = spectrum.length;
+  const nyquist = sampleRate / 2;
+  const minHz = 40;
+  const out = new Array(bandCount);
+  for (let i = 0; i < bandCount; i++) {
+    const f0 = minHz * Math.pow(nyquist / minHz, i / bandCount);
+    const f1 = minHz * Math.pow(nyquist / minHz, (i + 1) / bandCount);
+    let b0 = Math.max(1, Math.floor((f0 / nyquist) * (bins - 1)));
+    let b1 = Math.max(b0 + 1, Math.ceil((f1 / nyquist) * (bins - 1)));
+    if (b1 > bins) b1 = bins;
+    let peak = 0;
+    for (let bin = b0; bin < b1; bin++) {
+      if (spectrum[bin] > peak) peak = spectrum[bin];
+    }
+    out[i] = roundStream(peak, 3);
+  }
+  return out;
+}
+
+/**
+ * 接受原始单声道 Float32 PCM 分片的流式分析器：push 一段采样，返回已凑满帧的分析结果。
+ * 与 RealtimeAnalyzer 的区别是不依赖 Web Audio，可在 Node 服务端按客户端分片持续消费；
+ * 每次返回的帧对象只带紧凑字段（pitch/loudness/chroma/timbre/bands，偶尔带 key/tempo）。
+ */
+export class StreamAnalyzer {
+  constructor(options = {}) {
+    const opts = { ...STREAM_DEFAULTS, ...options };
+    const sampleRate = Number(opts.sampleRate);
+    const frameSize = Number(opts.frameSize);
+    const hopSize = Number(opts.hopSize);
+    if (!(sampleRate > 0)) throw new RangeError('sampleRate 必须为正数');
+    if (
+      !Number.isInteger(frameSize) ||
+      frameSize < 512 ||
+      frameSize > 32768 ||
+      (frameSize & (frameSize - 1)) !== 0
+    ) {
+      throw new RangeError('frameSize 必须是 512~32768 之间的 2 的幂');
+    }
+    if (!Number.isFinite(hopSize) || hopSize <= 0 || hopSize > frameSize) {
+      throw new RangeError('hopSize 必须在 (0, frameSize] 范围内');
+    }
+    const bandCount = Number(opts.bands);
+    this.options = {
+      ...opts,
+      sampleRate,
+      frameSize,
+      hopSize: Math.round(hopSize),
+      bands: Math.max(0, Math.min(128, Number.isFinite(bandCount) ? Math.round(bandCount) : 32)),
+    };
+    this.sampleRate = sampleRate;
+    this.frameSize = frameSize;
+    this.hopSize = this.options.hopSize;
+    this.bands = this.options.bands;
+    this._frameOptions = {
+      ...DEFAULT_OPTIONS,
+      frameSize,
+      hopSize: this.hopSize,
+      minFrequency: opts.minFrequency,
+      maxFrequency: opts.maxFrequency,
+      a4: opts.a4,
+      silenceRms: opts.silenceRms,
+      pitchClarityThreshold: opts.pitchClarityThreshold,
+      pitchEnabled: true,
+    };
+    this.reset();
+  }
+
+  reset() {
+    this._state = createFrameState(this._frameOptions, this.sampleRate);
+    this._buffer = new Float32Array(this.frameSize);
+    this._buffered = 0;
+    this._frameStartSample = 0;
+    this._frameCount = 0;
+    this._chromaAccum = new Float64Array(12);
+    this._lastKeyTime = -Infinity;
+    this.liveKey = null;
+    this._fluxHistory = [];
+    this._onsetTimes = [];
+    this._lastOnsetTime = -Infinity;
+    this._prevFlux = 0;
+    this._tempo = null;
+    this._lastTempoTime = -Infinity;
+  }
+
+  /** 喂入一段 Float32 PCM（任意长度），返回这次新产生的帧摘要数组 */
+  push(input) {
+    if (!input || !input.length) return [];
+    const samples = input instanceof Float32Array ? input : Float32Array.from(input);
+    const frames = [];
+    let offset = 0;
+    while (offset < samples.length || this._buffered >= this.frameSize) {
+      if (this._buffered < this.frameSize) {
+        const take = Math.min(this.frameSize - this._buffered, samples.length - offset);
+        this._buffer.set(samples.subarray(offset, offset + take), this._buffered);
+        this._buffered += take;
+        offset += take;
+      }
+      if (this._buffered < this.frameSize) break;
+      frames.push(this._processFrame());
+      if (this.hopSize >= this.frameSize) {
+        this._buffered = 0;
+      } else {
+        this._buffer.copyWithin(0, this.hopSize, this._buffered);
+        this._buffered -= this.hopSize;
+      }
+      this._frameStartSample += this.hopSize;
+    }
+    return frames;
+  }
+
+  _processFrame() {
+    const res = analyzeFrame(this._buffer, this.sampleRate, this._frameOptions, this._state, true, true);
+    const time = roundStream((this._frameStartSample + this.frameSize) / this.sampleRate, 3);
+    const active = res.rms >= this._frameOptions.silenceRms;
+    const decay = this.options.chromaDecay;
+    for (let i = 0; i < 12; i++) {
+      this._chromaAccum[i] = this._chromaAccum[i] * decay + res.chroma[i] * (active ? 1 : 0);
+    }
+    this._frameCount++;
+    const pitch = res.pitch
+      ? {
+          voiced: Boolean(res.pitch.voiced),
+          midi: res.pitch.midi,
+          note: res.pitch.full,
+          frequency: roundStream(res.pitch.frequency, 1),
+          cents: Math.round(res.pitch.cents),
+          clarity: roundStream(res.pitch.clarity, 3),
+        }
+      : null;
+    const frame = {
+      type: 'frame',
+      seq: this._frameCount,
+      time,
+      rms: roundStream(res.rms, 4),
+      db: res.rms > 1e-8 ? roundStream(20 * Math.log10(res.rms), 1) : null,
+      peak: roundStream(res.peak, 4),
+      pitch,
+      chroma: Array.from(res.chroma, (value) => roundStream(value, 3)),
+      timbre: {
+        centroidHz: Math.round(res.timbre.centroid),
+        rolloffHz: Math.round(res.timbre.rolloff),
+        flatness: roundStream(res.timbre.flatness, 4),
+        flux: roundStream(res.timbre.flux, 4),
+      },
+    };
+    if (this.bands > 0 && res.spectrum) {
+      frame.bands = computeStreamBands(res.spectrum, this.sampleRate, this.bands);
+    }
+
+    // 实时调性：按时间间隔更新，避免每帧都跑 24 个候选
+    if (time - this._lastKeyTime >= this.options.keyUpdateSec) {
+      this._lastKeyTime = time;
+      const key = estimateKey(this._chromaAccum);
+      if (key) {
+        this.liveKey = key;
+        frame.key = {
+          name: key.name,
+          tonic: key.tonic,
+          mode: key.mode,
+          confidence: roundStream(key.confidence, 2),
+        };
+      }
+    }
+
+    // 实时粗略 BPM：flux 自适应阈值找起音，取近 12 秒起音间隔中位数
+    const flux = res.timbre.flux;
+    if (active) {
+      this._fluxHistory.push(flux);
+      const historyWindow = Math.max(4, Math.round((this.sampleRate / this.hopSize) * 1.5));
+      if (this._fluxHistory.length > historyWindow) this._fluxHistory.shift();
+      let sum = 0;
+      let sumSq = 0;
+      for (const value of this._fluxHistory) {
+        sum += value;
+        sumSq += value * value;
+      }
+      const mean = sum / this._fluxHistory.length;
+      const std = Math.sqrt(Math.max(0, sumSq / this._fluxHistory.length - mean * mean));
+      if (flux >= mean + std * 0.6 && flux > this._prevFlux && time - this._lastOnsetTime >= 0.12) {
+        this._onsetTimes.push(time);
+        this._lastOnsetTime = time;
+        if (this._onsetTimes.length > 32) this._onsetTimes.shift();
+      }
+    }
+    this._prevFlux = flux;
+    if (time - this._lastTempoTime >= this.options.tempoUpdateSec) {
+      this._lastTempoTime = time;
+      const intervals = [];
+      for (let i = 1; i < this._onsetTimes.length; i++) {
+        const diff = this._onsetTimes[i] - this._onsetTimes[i - 1];
+        if (diff >= 0.25 && diff <= 1.5) intervals.push(diff);
+      }
+      if (intervals.length >= 3) {
+        const sorted = intervals.slice().sort((a, b) => a - b);
+        const median = sorted[Math.floor(sorted.length / 2)];
+        let bpm = 60 / median;
+        while (bpm < 60) bpm *= 2;
+        while (bpm > 180) bpm /= 2;
+        let deviation = 0;
+        for (const value of intervals) deviation += Math.abs(value - median);
+        const mad = deviation / intervals.length / median;
+        const confidence = clamp01(1 - mad * 2) * clamp01(intervals.length / 8);
+        this._tempo = { bpm: roundStream(bpm, 1), confidence: roundStream(confidence, 2) };
+        frame.tempo = this._tempo;
+      }
+    }
+    return frame;
+  }
+}

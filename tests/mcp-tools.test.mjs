@@ -71,12 +71,16 @@ const EXPECTED_HINTS = {
   analyze_prosody: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   query_analysis: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   compare_tracks: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  embed_audio: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  audio_similarity: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
 };
 
-// Trae 版完全本地运行：health 只检查本机 ffmpeg，不联网
+// Trae 版完全本地运行：health 只检查本机 ffmpeg，不联网；嵌入工具直接调 ASR 服务，不写本地文件
 const TRAE_EXPECTED_HINTS = {
   ...EXPECTED_HINTS,
   music_analyzer_health: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  embed_audio: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  audio_similarity: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
 };
 
 test('Trae MCP 工具都带 title 与 annotations，health 可调用', async () => {
@@ -91,7 +95,7 @@ test('Trae MCP 工具都带 title 与 annotations，health 可调用', async () 
     const { tools } = await session.request('tools/list');
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
-      ['analyze_music', 'analyze_prosody', 'music_analyzer_health'],
+      ['analyze_music', 'analyze_prosody', 'audio_similarity', 'embed_audio', 'music_analyzer_health'],
     );
     for (const tool of tools) {
       assertToolAnnotations(tool);
@@ -124,7 +128,16 @@ test('DSH MCP 工具都带 title 与 annotations', async () => {
     const { tools } = await session.request('tools/list');
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
-      ['analyze_music', 'analyze_prosody', 'compare_tracks', 'music_analyzer_health', 'music_analyzer_start', 'query_analysis'],
+      [
+        'analyze_music',
+        'analyze_prosody',
+        'audio_similarity',
+        'compare_tracks',
+        'embed_audio',
+        'music_analyzer_health',
+        'music_analyzer_start',
+        'query_analysis',
+      ],
     );
     for (const tool of tools) {
       assertToolAnnotations(tool);
