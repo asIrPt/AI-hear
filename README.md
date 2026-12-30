@@ -1,6 +1,7 @@
 # ai-hear
 
 [![M8ven Score](https://m8ven.ai/badge/mcp/asirpt-ai-hear-6p97up?v=1cf0f7e76354b7e7baf43bf9f669c0a7)](https://m8ven.ai/mcp/asirpt-ai-hear-6p97up?s=readme)
+[![Glama Score](https://glama.ai/mcp/servers/asIrPt/AI-hear/badges/score.svg)](https://glama.ai/mcp/servers/asIrPt/AI-hear)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Node](https://img.shields.io/badge/Node.js-18%2B-brightgreen.svg)
 ![MCP Ready](https://img.shields.io/badge/MCP-ready-blue.svg)
