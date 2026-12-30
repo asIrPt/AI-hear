@@ -4,10 +4,12 @@ import {
   normalizeText,
   characterErrorRate,
   wordErrorRate,
+  isSpaceDelimitedText,
   tempoMatches,
   binaryClassification,
   multiClassAccuracy,
   aggregateErrorRates,
+  compareWithBaseline,
 } from '../eval/core.mjs';
 import { runSyntheticBenchmark } from '../eval/synthetic.mjs';
 
@@ -31,6 +33,54 @@ test('评测指标：标点/空白/大小写归一化与 CER/WER', () => {
   const words = wordErrorRate('the quick brown fox', 'the quick fox');
   assert.equal(words.wer, 0.25);
   assert.equal(words.deletions, 1);
+});
+
+test('评测指标：中文不按空格算 WER，英文/空格分词语言才适用', () => {
+  assert.equal(isSpaceDelimitedText('春眠不觉晓处处闻啼鸟'), false);
+  assert.equal(isSpaceDelimitedText('春眠 不觉 晓 处处 闻 啼鸟'), false);
+  assert.equal(isSpaceDelimitedText('hello world'), true);
+  assert.equal(isSpaceDelimitedText('single'), false);
+  assert.equal(isSpaceDelimitedText(''), false);
+});
+
+test('基线对比：任一指标变差判为退步，忽略未跑子集', () => {
+  const baseline = {
+    name: 'base',
+    suites: {
+      key: { top1Accuracy: 1 },
+      pitch: { medianAbsCents: 0.6, within50Cents: 1 },
+      tempo: { hitRate: 0.7143, octaveToleranceHitRate: 1 },
+      noise: { accuracy: 1, precision: 1, recall: 1, f1: 1 },
+    },
+  };
+  const same = compareWithBaseline(
+    {
+      suites: {
+        key: { top1Accuracy: 1 },
+        pitch: { medianAbsCents: 0.6, within50Cents: 1 },
+      },
+    },
+    baseline,
+  );
+  assert.equal(same.ok, true);
+  assert.equal(same.missingSuites.includes('tempo'), true);
+
+  const worseKey = compareWithBaseline({ suites: { key: { top1Accuracy: 0.9583 } } }, baseline);
+  assert.equal(worseKey.ok, false);
+  assert.equal(worseKey.regressions[0].suite, 'key');
+  assert.equal(worseKey.regressions[0].metric, 'top1Accuracy');
+
+  // 音高误差（越低越好）变小是改进，变大是退步
+  const betterPitch = compareWithBaseline({ suites: { pitch: { medianAbsCents: 0.5, within50Cents: 1 } } }, baseline);
+  assert.equal(betterPitch.ok, true);
+  assert.equal(betterPitch.improvements.length, 1);
+  const worsePitch = compareWithBaseline({ suites: { pitch: { medianAbsCents: 1.2, within50Cents: 0.95 } } }, baseline);
+  assert.equal(worsePitch.ok, false);
+  assert.equal(worsePitch.regressions.length, 2);
+
+  const skipped = compareWithBaseline({ suites: { key: { skipped: true, reason: 'boom' } } }, baseline);
+  assert.equal(skipped.ok, false);
+  assert.equal(skipped.regressions[0].metric, 'suite');
 });
 
 test('评测指标：BPM 命中（含八度容差）与二分类/多分类', () => {

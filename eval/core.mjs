@@ -98,6 +98,20 @@ export function wordErrorRate(reference, hypothesis) {
   };
 }
 
+/**
+ * 参考文本是否适合按空格计算 WER：中文/日文/韩文等无空格语言按空格切没有意义，应只看 CER。
+ * 纯中文或 CJK 字符占非空白字符 >20% 时返回 false。
+ */
+export function isSpaceDelimitedText(text) {
+  const raw = String(text == null ? '' : text).normalize('NFKC').trim();
+  if (!raw || !/\s/.test(raw)) return false;
+  const tokens = tokenizeWords(raw);
+  if (tokens.length < 2) return false;
+  const cjk = (raw.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu) || []).length;
+  const nonSpace = raw.replace(/\s+/g, '').length || 1;
+  return cjk / nonSpace <= 0.2;
+}
+
 /** 实时/离线 BPM 命中：直接 ±tolerance，或允许二倍/一半速度的八度等价 */
 export function tempoMatches(estimated, reference, tolerance = 0.04) {
   if (!Number.isFinite(estimated) || !(reference > 0)) {
@@ -211,4 +225,93 @@ export function sortedQuantile(values, q) {
   if (!sorted.length) return null;
   const index = Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))));
   return sorted[index];
+}
+
+/** 各评测子集参与基线比较的指标及方向；数值变差即视为退步 */
+export const BASELINE_METRICS = Object.freeze({
+  key: { top1Accuracy: 'higher' },
+  tempo: { hitRate: 'higher', octaveToleranceHitRate: 'higher' },
+  noise: { accuracy: 'higher', precision: 'higher', recall: 'higher', f1: 'higher' },
+  pitch: { medianAbsCents: 'lower', p90AbsCents: 'lower', within50Cents: 'higher' },
+  polyphony: { accuracy: 'higher', precision: 'higher', recall: 'higher', f1: 'higher' },
+  timbre: { top1Accuracy: 'higher', top3Accuracy: 'higher' },
+  instrument: { top1Accuracy: 'higher', top3Accuracy: 'higher' },
+  lyrics: { macroCer: 'lower', microCer: 'lower', macroWer: 'lower' },
+});
+
+/**
+ * 当前报告与基线报告对比：返回退步/改进明细，ok=false 表示至少有一项关键指标变差，
+ * CLI 会据此以非零退出码阻断"悄悄退步"。未出现在基线里的子集不参与比较（方便 --suite 子集）。
+ */
+export function compareWithBaseline(current, baseline, { epsilon = 1e-6 } = {}) {
+  const regressions = [];
+  const improvements = [];
+  const compared = [];
+  const missingSuites = [];
+  const ignoredSuites = [];
+  const currentSuites = (current && current.suites) || {};
+  const baselineSuites = (baseline && baseline.suites) || {};
+  for (const [suite, baseResult] of Object.entries(baselineSuites)) {
+    if (!baseResult || typeof baseResult !== 'object') continue;
+    const curResult = currentSuites[suite];
+    if (!curResult) {
+      missingSuites.push(suite);
+      continue;
+    }
+    const wasSkipped = Boolean(baseResult.skipped);
+    const nowSkipped = Boolean(curResult.skipped);
+    if (nowSkipped && !wasSkipped) {
+      regressions.push({
+        suite,
+        metric: 'suite',
+        baseline: 'ok',
+        current: 'skipped',
+        direction: 'present',
+        delta: null,
+        reason: curResult.reason || '当前报告跳过该子集',
+      });
+      continue;
+    }
+    if (wasSkipped) continue;
+    const specs = BASELINE_METRICS[suite];
+    if (!specs) {
+      ignoredSuites.push(suite);
+      continue;
+    }
+    for (const [metric, direction] of Object.entries(specs)) {
+      const baseVal = baseResult[metric];
+      const curVal = curResult[metric];
+      const baseIsNum = typeof baseVal === 'number' && Number.isFinite(baseVal);
+      const curIsNum = typeof curVal === 'number' && Number.isFinite(curVal);
+      if (!baseIsNum) continue;
+      if (!curIsNum) {
+        regressions.push({
+          suite,
+          metric,
+          baseline: baseVal,
+          current: curVal == null ? null : curVal,
+          direction,
+          delta: null,
+          reason: '指标缺失或非数值',
+        });
+        continue;
+      }
+      const delta = curVal - baseVal;
+      const worse = direction === 'higher' ? delta < -epsilon : delta > epsilon;
+      const better = direction === 'higher' ? delta > epsilon : delta < -epsilon;
+      const entry = { suite, metric, baseline: baseVal, current: curVal, direction, delta: round(delta, 6) };
+      compared.push(entry);
+      if (worse) regressions.push(entry);
+      else if (better) improvements.push(entry);
+    }
+  }
+  return {
+    ok: regressions.length === 0,
+    baselineName: baseline && baseline.name ? baseline.name : null,
+    comparedCount: compared.length,
+    regressions,
+    improvements,
+    missingSuites,
+    ignoredSuites,
+  };
 }

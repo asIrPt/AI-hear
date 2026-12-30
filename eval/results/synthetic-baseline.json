@@ -1,8 +1,8 @@
 {
   "name": "synthetic-baseline",
   "description": "确定性合成回归基准（非公开真实录音准确率）",
-  "generatedAt": "2026-12-30T09:03:04.102Z",
-  "elapsedMs": 3941,
+  "generatedAt": "2026-12-30T13:44:34.564Z",
+  "elapsedMs": 3997,
   "suites": {
     "key": {
       "suite": "key",
@@ -10,7 +10,7 @@
       "total": 24,
       "top1Accuracy": 1,
       "failures": [],
-      "elapsedMs": 2174
+      "elapsedMs": 2191
     },
     "tempo": {
       "suite": "tempo",
@@ -76,7 +76,7 @@
           "mode": "half"
         }
       ],
-      "elapsedMs": 630
+      "elapsedMs": 646
     },
     "noise": {
       "suite": "noise",
@@ -117,7 +117,7 @@
           "pred": false
         }
       ],
-      "elapsedMs": 229
+      "elapsedMs": 232
     },
     "pitch": {
       "suite": "pitch",
@@ -126,7 +126,7 @@
       "medianAbsCents": 0.6,
       "p90AbsCents": 1.5,
       "within50Cents": 1,
-      "elapsedMs": 149
+      "elapsedMs": 158
     },
     "polyphony": {
       "suite": "polyphony",
@@ -182,7 +182,7 @@
           ]
         }
       ],
-      "elapsedMs": 434
+      "elapsedMs": 442
     },
     "timbre": {
       "suite": "timbre",
@@ -222,8 +222,8 @@
           ]
         }
       ],
-      "elapsedMs": 325
+      "elapsedMs": 327
     }
   },
-  "version": "0.11.0"
+  "version": "0.11.1"
 }

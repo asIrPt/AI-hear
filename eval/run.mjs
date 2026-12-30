@@ -32,6 +32,8 @@ import {
   average,
   binaryClassification,
   characterErrorRate,
+  compareWithBaseline,
+  isSpaceDelimitedText,
   multiClassAccuracy,
   round,
   sortedQuantile,
@@ -42,15 +44,18 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function parseArgs(argv) {
-  const args = { suites: null, manifest: null, json: null, asrUrl: null, quiet: false };
+  const args = { suites: null, manifest: null, json: null, asrUrl: null, quiet: false, baseline: null, updateBaseline: null, noCheck: false };
   for (let i = 0; i < argv.length; i++) {
     const item = argv[i];
     if (item === '--help' || item === '-h') args.help = true;
     else if (item === '--quiet') args.quiet = true;
+    else if (item === '--no-check') args.noCheck = true;
     else if (item === '--suite') args.suites = String(argv[++i] || '').split(',').map((s) => s.trim()).filter(Boolean);
     else if (item === '--manifest') args.manifest = argv[++i];
     else if (item === '--json') args.json = argv[++i];
     else if (item === '--asr-url') args.asrUrl = argv[++i];
+    else if (item === '--baseline') args.baseline = argv[++i];
+    else if (item === '--update-baseline') args.updateBaseline = argv[++i];
   }
   return args;
 }
@@ -135,6 +140,7 @@ async function runExternalBenchmark(manifestPath, { asrUrl, suites = null }) {
   const results = {};
   const startedAt = Date.now();
   const audioCache = new Map();
+  const productionCache = new Map();
   const loadAnalysis = async (item) => {
     const audioPath = path.resolve(manifestDir, item.audio);
     if (audioCache.has(audioPath)) return audioCache.get(audioPath);
@@ -148,6 +154,23 @@ async function runExternalBenchmark(manifestPath, { asrUrl, suites = null }) {
       vocal: false,
     });
     audioCache.set(audioPath, analysis);
+    return analysis;
+  };
+  // 乐器条目必须走生产路径：analyzeBuffer 开 instruments -> 8790 Demucs 分轨 + AST 分类；
+  // 若服务不可用会回退成启发式，调用方据此跳过，避免把启发式结果当作生产精度。
+  const loadProductionAnalysis = async (item) => {
+    const audioPath = path.resolve(manifestDir, item.audio);
+    if (productionCache.has(audioPath)) return productionCache.get(audioPath);
+    const buffer = await fs.readFile(audioPath);
+    const { analysis } = await main.analyzeBuffer({
+      buffer,
+      filename: path.basename(audioPath),
+      lrc: '',
+      asr: false,
+      instruments: true,
+      vocal: false,
+    });
+    productionCache.set(audioPath, analysis);
     return analysis;
   };
   const loadBuffer = async (item) => {
@@ -208,27 +231,49 @@ async function runExternalBenchmark(manifestPath, { asrUrl, suites = null }) {
       };
     } else if (type === 'instrument') {
       const pairs = [];
+      const skippedHeuristic = [];
+      const sourceBreakdown = {};
       for (const item of entries) {
         const truth = item.instrument || item.label;
         if (!truth) continue;
-        const analysis = await loadAnalysis(item);
+        const analysis = await loadProductionAnalysis(item);
         const instruments = analysis.instruments || {};
+        const source = instruments.source || 'unknown';
+        sourceBreakdown[source] = (sourceBreakdown[source] || 0) + 1;
+        // 只有 AST/Demucs 生产结论（ast / 清唱 vocal）才算数；启发式回退明确剔除
+        if (source !== 'ast' && source !== 'vocal') {
+          skippedHeuristic.push({ id: item.id, source });
+          continue;
+        }
         pairs.push({
           id: item.id,
           truth,
           pred: instruments.primary || '不确定',
           candidates: (instruments.candidates || []).map((candidate) => candidate.name),
+          source,
         });
       }
       const acc = multiClassAccuracy(pairs, 3);
-      results.instrument = {
-        suite: 'instrument',
-        description: '外部数据集：启发式乐器分类 top-1 / top-3',
-        total: acc.total,
-        top1Accuracy: acc.top1Accuracy,
-        top3Accuracy: acc.topKAccuracy,
-        failures: acc.failures,
-      };
+      results.instrument = pairs.length
+        ? {
+            suite: 'instrument',
+            description: '外部数据集：生产 AST/Demucs 乐器分类 top-1 / top-3（仅统计 source=ast/vocal，启发式回退不计入）',
+            total: acc.total,
+            evaluated: pairs.length,
+            skippedHeuristicFallback: skippedHeuristic.length,
+            skippedItems: skippedHeuristic.slice(0, 20),
+            sourceBreakdown,
+            top1Accuracy: acc.top1Accuracy,
+            top3Accuracy: acc.topKAccuracy,
+            failures: acc.failures,
+          }
+        : {
+            suite: 'instrument',
+            skipped: true,
+            reason: 'AST/Demucs 生产分类不可用（结果被启发式回退），拒绝把启发式分数当作生产精度；请确认 8790 的 /instruments 可用',
+            sourceBreakdown,
+            skippedItems: skippedHeuristic.slice(0, 20),
+          };
     } else if (type === 'pitch') {
       const allErrors = [];
       let frames = 0;
@@ -258,13 +303,15 @@ async function runExternalBenchmark(manifestPath, { asrUrl, suites = null }) {
           const data = await requestTranscription(buffer, filename, item, serviceUrl);
           const hypothesis = data.text || '';
           const cer = characterErrorRate(reference, hypothesis);
-          const wer = wordErrorRate(reference, hypothesis);
+          const werApplicable = isSpaceDelimitedText(reference);
+          const wer = werApplicable ? wordErrorRate(reference, hypothesis) : null;
           const row = {
             id: item.id,
             cer: cer.cer,
             edits: cer.edits,
             referenceLength: cer.referenceLength,
-            wer: wer.wer,
+            wer: wer ? wer.wer : null,
+            ...(werApplicable ? {} : { werNote: '中文等无空格语言不按空格切词，请看 CER' }),
             hypothesis: hypothesis.slice(0, 200),
           };
           rows.push(row);
@@ -274,11 +321,14 @@ async function runExternalBenchmark(manifestPath, { asrUrl, suites = null }) {
         }
       }
       const aggregate = aggregateErrorRates(rows.filter((row) => row.cer != null));
+      const werRows = rows.filter((row) => typeof row.wer === 'number' && Number.isFinite(row.wer));
       results.lyrics = {
         suite: 'lyrics',
-        description: '外部数据集：ASR 歌词字符错误率 CER / 词错误率 WER（需 ASR 服务）',
+        description: '外部数据集：ASR 歌词字符错误率 CER（中文主指标）/ 词错误率 WER（仅空格分词语言）',
         ...aggregate,
-        macroWer: rows.length ? round(average(rows.map((row) => row.wer)) ?? 0) : null,
+        werEvaluated: werRows.length,
+        macroWer: werRows.length ? round(average(werRows.map((row) => row.wer)) ?? 0) : null,
+        werNote: 'WER 仅对空格分词语言（英文等）计算；中文等无空格语言按字符错误率 CER',
         items: rows,
         failures,
       };
@@ -334,23 +384,68 @@ function printSummary(report) {
   console.log(`耗时 ${report.elapsedMs} ms\n`);
 }
 
+function printBaselineCheck(check, baselinePath) {
+  console.log(`基线对比（${baselinePath}）：${check.ok ? '通过，无退步' : `发现 ${check.regressions.length} 项退步`}，比较 ${check.comparedCount} 项指标`);
+  for (const item of check.regressions) {
+    console.log(`  退步 ${item.suite}.${item.metric}: ${item.baseline} -> ${item.current}${item.reason ? `（${item.reason}）` : ''}`);
+  }
+  for (const item of check.improvements) {
+    console.log(`  改进 ${item.suite}.${item.metric}: ${item.baseline} -> ${item.current}`);
+  }
+  if (check.missingSuites && check.missingSuites.length) {
+    console.log(`  本次未运行（不计入对比）的子集：${check.missingSuites.join(', ')}`);
+  }
+  if (check.ignoredSuites && check.ignoredSuites.length) {
+    console.log(`  无对比规则、已忽略的子集：${check.ignoredSuites.join(', ')}`);
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     console.log(`用法：
-  node eval/run.mjs [--suite key,tempo,noise,pitch,polyphony,timbre]
+  node eval/run.mjs                                 运行内置合成基准
+  node eval/run.mjs --baseline eval/results/synthetic-baseline.json
+                                                    与基线比较，任一关键指标变差则以退出码 1 报错
+  node eval/run.mjs --update-baseline <baseline.json>
+                                                    运行并覆盖基线文件（确认改动合理时使用）
+  node eval/run.mjs --suite key,tempo,noise         只跑指定子集（未跑的子集不参与基线对比）
   node eval/run.mjs --manifest <manifest.json> [--suite key,tempo,lyrics,...] [--asr-url http://127.0.0.1:8790/transcribe]
   node eval/run.mjs --json eval/results/synthetic-baseline.json --quiet
 
 说明：
   不带 --manifest 时运行内置确定性合成基准（回归自测，不代表真实录音准确率）。
-  带 --manifest 时运行外部标注数据集；清单里 audio 路径相对清单文件所在目录。`);
+  带 --manifest 时运行外部标注数据集；清单里 audio 路径相对清单文件所在目录。
+  乐器条目走生产 AST/Demucs 路径（需 8790 /instruments），启发式回退不计入精度。
+  歌词 CER 是中文主指标；WER 只对空格分词语言（英文等）计算，中文不按空格切词。`);
     return;
   }
   const report = args.manifest
     ? await runExternalBenchmark(args.manifest, { asrUrl: args.asrUrl, suites: args.suites })
     : runSyntheticBenchmark({ suites: args.suites });
   if (!report.version) report.version = await currentVersion();
+
+  if (args.updateBaseline) {
+    const baselinePath = path.resolve(args.updateBaseline);
+    await fs.mkdir(path.dirname(baselinePath), { recursive: true });
+    await fs.writeFile(baselinePath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+    if (!args.quiet) console.log(`已更新基线 ${baselinePath}`);
+  } else if (args.baseline && !args.noCheck) {
+    const baselinePath = path.resolve(args.baseline);
+    let baseline;
+    try {
+      baseline = JSON.parse((await fs.readFile(baselinePath, 'utf8')).replace(/^\uFEFF/, ''));
+    } catch (err) {
+      console.error(`基线文件读取失败：${baselinePath}：${err && err.message ? err.message : err}`);
+      process.exitCode = 1;
+      return;
+    }
+    const check = compareWithBaseline(report, baseline);
+    report.baselineCheck = check;
+    if (!args.quiet) printBaselineCheck(check, baselinePath);
+    if (!check.ok) process.exitCode = 1;
+  }
+
   if (args.json) {
     const outPath = path.resolve(args.json);
     await fs.mkdir(path.dirname(outPath), { recursive: true });
