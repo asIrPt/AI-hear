@@ -4,7 +4,7 @@
  */
 import { analyzeMusic, analyzeProsody, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 
 const TOOLS = [
   {
@@ -71,7 +71,7 @@ const TOOLS = [
         image: {
           type: 'boolean',
           description:
-            '可选，是否额外返回三张 1000×500 图：频谱图（JPEG）、音高轨迹（PNG）、钢琴卷帘（PNG），默认 false',
+            '可选，是否额外返回三张 1000×500 图：频谱图（JPEG，带时间/频率刻度与 dB 色标）、音高轨迹（PNG）、钢琴卷帘（PNG），默认 false；后两张追踪主导基频，复调/大编制混音下仅供参考，不是逐音转谱',
         },
         image_types: {
           type: 'array',
@@ -204,10 +204,23 @@ async function callTool(name, args) {
       );
       const content = [{ type: 'text', text: `${data.text}\n\n${JSON.stringify(data.result)}` }];
       if (Array.isArray(data.images) && data.images.length) {
-        content.push({
-          type: 'text',
-          text: `附图（按顺序）：${data.images.map((item) => item.label).join('、')}`,
-        });
+        let caption = `附图（按顺序）：${data.images.map((item) => item.label).join('、')}`;
+        const hasPitch = data.images.some((item) => item.kind === 'pitch' || item.kind === 'pianoRoll');
+        if (hasPitch) {
+          caption += '（音高轨迹与钢琴卷帘按主导基频估计，复调/大编制混音下仅供参考，不是逐音转谱';
+          const quality = data.pitchQuality;
+          if (quality && quality.level !== 'high') {
+            const reason =
+              Array.isArray(quality.reasons) && quality.reasons.length
+                ? quality.reasons.join('、')
+                : '置信度较低';
+            caption += `；当前${reason}`;
+          } else if (quality && quality.polyphonic) {
+            caption += '；当前疑似偏复调/密集混音';
+          }
+          caption += '）';
+        }
+        content.push({ type: 'text', text: caption });
         for (const item of data.images) {
           content.push({
             type: 'image',

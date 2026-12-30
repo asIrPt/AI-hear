@@ -14,6 +14,7 @@ import {
   renderPitchTrack,
   renderPianoRoll,
   normalizeVisualTypes,
+  assessPitchQuality,
 } from './visualize-core.mjs';
 import { buildProsody } from './prosody-core.mjs';
 import { fetchMedia } from './download.mjs';
@@ -25,7 +26,7 @@ const IMAGE_LABELS = {
   pianoRoll: '钢琴卷帘',
 };
 
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
 
 export async function analyzeMusic(
@@ -115,6 +116,7 @@ export async function analyzeMusic(
     }
     if (types.includes('pitch') || types.includes('pianoRoll')) {
       try {
+        result.pitchQuality = assessPitchQuality(analysis);
         if (types.includes('pitch')) pushImage('pitch', renderPitchTrack(analysis, { width: 1000, height: 500 }));
         if (types.includes('pianoRoll')) pushImage('pianoRoll', renderPianoRoll(analysis, { width: 1000, height: 500 }));
       } catch (err) {

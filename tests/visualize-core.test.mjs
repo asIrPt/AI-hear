@@ -5,6 +5,7 @@ import {
   renderPitchTrack,
   renderPianoRoll,
   normalizeVisualTypes,
+  assessPitchQuality,
 } from '../integrations/server/visualize-core.mjs';
 
 function parsePng(image) {
@@ -101,4 +102,41 @@ test('钢琴卷帘：音符画在对应时间与音高行上', () => {
   const empty = parsePng(renderPianoRoll({ duration: 4, melody: { notes: [] } }, { width: 640, height: 320 }));
   assert.equal(empty.width, 640);
   assert.ok(empty.bytes > 500);
+});
+
+test('音高可靠度：单帧八度毛刺被中值滤掉，复调碎片化混音标为低置信', () => {
+  const cleanPoints = [];
+  for (let i = 0; i < 60; i++) {
+    let midi = 60 + Math.round(Math.sin(i / 8) * 3);
+    if (i === 30) midi = 96; // 单帧跳到 C7
+    cleanPoints.push({ time: i * 0.05, midi, voiced: true, clarity: i === 30 ? 0.55 : 0.95 });
+  }
+  const clean = assessPitchQuality({
+    duration: 3,
+    pitch: { timeline: cleanPoints, voicedRatio: 0.9 },
+    melody: { notes: [{ start: 0, end: 1.5, midi: 60, duration: 1.5 }, { start: 1.6, end: 3, midi: 64, duration: 1.4 }] },
+  });
+  assert.equal(clean.level, 'high');
+  assert.equal(clean.metrics.jumpRate, 0);
+
+  const messyPoints = [];
+  for (let i = 0; i < 120; i++) {
+    const midi = i % 4 === 0 ? 48 : i % 4 === 1 ? 84 : i % 4 === 2 ? 55 : 91;
+    messyPoints.push({ time: i * 0.05, midi, voiced: true, clarity: 0.52 });
+  }
+  const messy = assessPitchQuality({
+    duration: 6,
+    pitch: { timeline: messyPoints, voicedRatio: 0.4 },
+    melody: {
+      notes: Array.from({ length: 40 }, (_, i) => ({
+        start: i * 0.15,
+        end: i * 0.15 + 0.12,
+        midi: i % 2 ? 84 : 48,
+        duration: 0.12,
+      })),
+    },
+  });
+  assert.equal(messy.level, 'low');
+  assert.equal(messy.polyphonic, true);
+  assert.ok(messy.reasons.length >= 2);
 });

@@ -52,7 +52,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.8.0 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.8.1 (+https://github.com/asIrPt/ai-hear)';
 /**
  * 歌词源顺序。每个源都可以单独关掉——这类接口随时会加登录或改签名，
  * 坏一个不该拖垮整条取词链。默认 LRCLIB（无鉴权、结构稳定）+ 网易云 + QQ 音乐（中文覆盖好）。
@@ -2281,18 +2281,67 @@ export function buildMinimalSummary(analysis, alignment, filename = 'audio', asr
   return { text: `${parts.join(' · ')}\n需要细节时用 query_analysis 取指定秒段。`, result };
 }
 
+/** 读取 PNG / JPEG 实际像素尺寸（legend=1 时 ffmpeg 会在请求尺寸外再加边栏） */
+function readImageSize(buffer, outputExt, fallbackWidth, fallbackHeight) {
+  if (
+    outputExt === 'png' &&
+    buffer.length > 24 &&
+    buffer[0] === 0x89 &&
+    buffer.toString('ascii', 1, 4) === 'PNG'
+  ) {
+    return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+  }
+  if (outputExt === 'jpg') {
+    let offset = 2;
+    while (offset + 9 < buffer.length) {
+      if (buffer[offset] !== 0xff) {
+        offset++;
+        continue;
+      }
+      const marker = buffer[offset + 1];
+      if (marker === 0xff) {
+        offset++;
+        continue;
+      }
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+        offset += 2;
+        continue;
+      }
+      const segmentLength = buffer.readUInt16BE(offset + 2);
+      if (
+        marker >= 0xc0 &&
+        marker <= 0xcf &&
+        marker !== 0xc4 &&
+        marker !== 0xc8 &&
+        marker !== 0xcc
+      ) {
+        return { height: buffer.readUInt16BE(offset + 5), width: buffer.readUInt16BE(7 + offset) };
+      }
+      offset += 2 + segmentLength;
+    }
+  }
+  return { width: fallbackWidth, height: fallbackHeight };
+}
+
 /**
- * 用 ffmpeg 生成整段频谱图（PNG Base64），比逐窗 JSON 更省 token。
+ * 用 ffmpeg 生成整段频谱图（JPEG/PNG Base64），比逐窗 JSON 更省 token。
+ * legend=1 会画出时间刻度（秒）、频率刻度（Hz，对数）与 dB 色标，方便直接对秒。
  */
 export async function renderSpectrogram(
   buffer,
   filename = 'audio.bin',
-  { width = 1000, height = 500, format = 'jpeg', quality = 4, ffmpegPath = DEFAULT_FFMPEG } = {},
+  { width = 1000, height = 500, format = 'jpeg', quality = 4, legend = true, ffmpegPath = DEFAULT_FFMPEG } = {},
 ) {
   const ext = path.extname(filename) || '.wav';
   const inputPath = path.join(os.tmpdir(), `ai-hear-spec-${randomUUID()}${ext}`);
   const outputExt = format === 'png' ? 'png' : 'jpg';
   const outputPath = path.join(os.tmpdir(), `ai-hear-spec-${randomUUID()}.${outputExt}`);
+  // showspectrumpic 的 legend 会在请求尺寸外再固定加约 260×128 的刻度/色标区域
+  const legendWidth = 260;
+  const legendHeight = 128;
+  const plotWidth = legend ? Math.max(160, width - legendWidth) : width;
+  const plotHeight = legend ? Math.max(120, height - legendHeight) : height;
+  const filter = `showspectrumpic=s=${plotWidth}x${plotHeight}:legend=${legend ? 1 : 0}:color=intensity:scale=log:fscale=log`;
   await writeFile(inputPath, buffer);
   try {
     const args = [
@@ -2302,7 +2351,7 @@ export async function renderSpectrogram(
       '-i',
       inputPath,
       '-lavfi',
-      `showspectrumpic=s=${width}x${height}:legend=0:color=intensity:scale=log`,
+      filter,
       '-frames:v',
       '1',
     ];
@@ -2310,9 +2359,10 @@ export async function renderSpectrogram(
     args.push(outputPath);
     await execFileAsync(ffmpegPath, args, { timeout: 120000, maxBuffer: 8 * 1024 * 1024 });
     const image = await readFile(outputPath);
+    const size = readImageSize(image, outputExt, plotWidth + (legend ? legendWidth : 0), plotHeight + (legend ? legendHeight : 0));
     return {
-      width,
-      height,
+      width: size.width,
+      height: size.height,
       mimeType: outputExt === 'jpg' ? 'image/jpeg' : 'image/png',
       base64: image.toString('base64'),
       bytes: image.length,

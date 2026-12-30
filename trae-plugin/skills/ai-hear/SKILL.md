@@ -28,7 +28,7 @@ Arguments:
 - `title` / `artist` (optional): song metadata for lyrics lookup; if omitted, they are parsed from the filename.
 - `detail` (optional, default `compact`): `compact` returns only the summary, global features and lyric timeline (token-efficient); `full` returns every field.
 - `classical` (optional, default `false`): when `true` and lyrics come from ASR, ask a configured OpenAI-compatible LLM to conservatively correct classical-Chinese / ancient-prose homophone errors (requires `AI_HEAR_LLM_URL` / `AI_HEAR_LLM_API_KEY` / `AI_HEAR_LLM_MODEL`, or `DEEPSEEK_API_KEY` / `OPENAI_API_KEY`; skipped automatically when unconfigured).
-- `image` (optional, default `false`): when `true`, also return three 1000×500 images — spectrogram (JPEG), pitch track (PNG) and piano roll (PNG); `image_types` (optional) selects a subset of `spectrogram` / `pitch` / `pianoRoll`.
+- `image` (optional, default `false`): when `true`, also return three 1000×500 images — spectrogram (JPEG with time/frequency ticks and dB legend), pitch track (PNG) and piano roll (PNG); `image_types` (optional) selects a subset of `spectrogram` / `pitch` / `pianoRoll`. Pitch track and piano roll follow the dominant fundamental pitch only — treat them as approximate on dense/polyphonic mixes, not as a transcription.
 
 Supported formats: WAV and SILK work without ffmpeg; MP3 / OGG / FLAC / M4A / AMR need ffmpeg installed on the machine.
 

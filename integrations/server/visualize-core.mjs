@@ -277,8 +277,218 @@ function centeredText(canvas, text, y, color, scale = 1) {
   canvas.text(text, x, y, color, { scale });
 }
 
-function drawTitle(canvas, title) {
+function drawTitle(canvas, title, status) {
   canvas.text(title, 10, 9, [148, 163, 184], { scale: 1 });
+  if (!status || !status.text) return;
+  const statusWidth = textWidth(status.text);
+  const titleEnd = 10 + textWidth(title) + 8;
+  let x = canvas.width - 10 - statusWidth;
+  let y = 9;
+  if (x < titleEnd) {
+    x = 10;
+    y = 18;
+  }
+  canvas.text(status.text, x, y, status.color || [100, 116, 139]);
+}
+
+function medianOf(values) {
+  if (!values.length) return null;
+  const sorted = values.slice().sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+}
+
+function quantileSorted(sorted, q) {
+  if (!sorted.length) return null;
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))));
+  return sorted[index];
+}
+
+/** 收集有声帧：优先用 pitch.timeline，没有时退回 frames */
+function collectVoicedPoints(analysis) {
+  const raw =
+    analysis && analysis.pitch && Array.isArray(analysis.pitch.timeline)
+      ? analysis.pitch.timeline
+      : analysis && Array.isArray(analysis.frames)
+        ? analysis.frames.map((frame) => ({
+            time: frame.time,
+            midi: frame.pitch && frame.pitch.midi,
+            voiced: Boolean(frame.pitch && frame.pitch.voiced),
+            clarity: frame.pitch && frame.pitch.clarity,
+          }))
+        : [];
+  return raw
+    .filter((p) => p && p.voiced && Number.isFinite(p.midi) && Number.isFinite(p.time))
+    .map((p) => ({
+      time: Math.max(0, p.time),
+      midi: p.midi,
+      clarity: Number.isFinite(p.clarity) ? p.clarity : null,
+    }))
+    .sort((a, b) => a.time - b.time);
+}
+
+/**
+ * 清理主导基频轨迹：先 3 点中值滤掉单帧毛刺，再把低清晰度的八度误判折回邻近音区。
+ * 这只改善「看起来像什么」，不会把复调混音变成可靠的单声部转谱。
+ */
+function cleanPitchPoints(points) {
+  if (points.length < 3) return points.slice();
+  const medianFiltered = points.map((point, index) => {
+    if (index === 0 || index === points.length - 1) return { ...point };
+    const a = points[index - 1];
+    const b = points[index + 1];
+    if (Math.abs(a.time - point.time) > 0.25 || Math.abs(b.time - point.time) > 0.25) {
+      return { ...point };
+    }
+    const midis = [a.midi, point.midi, b.midi].sort((x, y) => x - y);
+    return { ...point, midi: midis[1] };
+  });
+  const out = [];
+  const recent = [];
+  for (const point of medianFiltered) {
+    let midi = point.midi;
+    const reference = medianOf(recent);
+    if (reference != null && Math.abs(midi - reference) >= 12 && (point.clarity == null || point.clarity < 0.9)) {
+      const folded = midi - 12 * Math.round((midi - reference) / 12);
+      if (Math.abs(folded - reference) <= 2.5) midi = folded;
+    }
+    out.push({ ...point, midi });
+    recent.push(midi);
+    if (recent.length > 5) recent.shift();
+  }
+  return out;
+}
+
+/**
+ * 估计音高轨迹 / 卷帘的可靠度。依据：清晰度、有声占比、相邻帧大跳频率与音符碎片化；
+ * 复调或大编制混音里主导基频会在和弦音之间来回切，表现为高跳率、低清晰度与密集碎音。
+ */
+export function assessPitchQuality(analysis) {
+  const rawPoints = collectVoicedPoints(analysis);
+  const points = cleanPitchPoints(rawPoints);
+  const duration = Number(analysis && analysis.duration) > 0 ? Number(analysis.duration) : 1;
+  const clarityValues = rawPoints.map((p) => p.clarity).filter((value) => Number.isFinite(value));
+  const meanClarity = clarityValues.length
+    ? clarityValues.reduce((sum, value) => sum + value, 0) / clarityValues.length
+    : null;
+  const voicedRatio = Number.isFinite(analysis && analysis.pitch && analysis.pitch.voicedRatio)
+    ? analysis.pitch.voicedRatio
+    : rawPoints.length && analysis && Array.isArray(analysis.frames) && analysis.frames.length
+      ? rawPoints.length / analysis.frames.length
+      : null;
+  let pairs = 0;
+  let jumps = 0;
+  for (let i = 1; i < points.length; i++) {
+    const dt = points[i].time - points[i - 1].time;
+    if (dt <= 0 || dt > 0.4) continue;
+    pairs++;
+    if (Math.abs(points[i].midi - points[i - 1].midi) > 7) jumps++;
+  }
+  const jumpRate = pairs ? jumps / pairs : 0;
+  const rawNotes = analysis && analysis.melody && Array.isArray(analysis.melody.notes)
+    ? analysis.melody.notes.filter((note) => note && Number.isFinite(note.start) && Number.isFinite(note.end))
+    : [];
+  const noteDensity = duration > 0 ? rawNotes.length / duration : 0;
+  const avgNoteDuration = rawNotes.length
+    ? rawNotes.reduce(
+        (sum, note) => sum + (Number.isFinite(note.duration) ? note.duration : note.end - note.start),
+        0,
+      ) / rawNotes.length
+    : null;
+
+  const reasons = [];
+  let risks = 0;
+  if (meanClarity != null && meanClarity < 0.65) {
+    risks++;
+    reasons.push('音高清晰度偏低');
+  }
+  if (voicedRatio != null && voicedRatio < 0.3) {
+    risks++;
+    reasons.push('有声段占比偏低');
+  }
+  if (jumpRate > 0.12) {
+    risks++;
+    reasons.push('音高跳动频繁');
+  }
+  if (noteDensity > 4.5) {
+    risks++;
+    reasons.push('音符切分密集');
+  } else if (avgNoteDuration != null && avgNoteDuration < 0.18 && rawNotes.length >= 8) {
+    risks++;
+    reasons.push('音符碎片化');
+  }
+  const level = risks >= 2 ? 'low' : risks === 1 ? 'medium' : 'high';
+  const polyphonic =
+    jumpRate > 0.1 ||
+    noteDensity > 4 ||
+    (meanClarity != null && meanClarity < 0.7 && voicedRatio != null && voicedRatio < 0.6);
+  const round = (value) => (value == null ? null : Math.round(value * 1000) / 1000);
+  return {
+    level,
+    polyphonic,
+    reasons,
+    metrics: {
+      meanClarity: round(meanClarity),
+      voicedRatio: round(voicedRatio),
+      jumpRate: round(jumpRate),
+      noteDensity: round(noteDensity),
+      avgNoteDuration: round(avgNoteDuration),
+    },
+    note: '音高轨迹与钢琴卷帘追踪主导基频，复调/大编制混音下仅供参考，不是逐音转谱',
+  };
+}
+
+function pitchApproxStatus(quality) {
+  if (quality.level === 'low') {
+    return {
+      text: quality.polyphonic ? 'APPROX - POLYPHONIC MIX' : 'APPROX - LOW CONFIDENCE',
+      color: [251, 191, 36],
+    };
+  }
+  if (quality.level === 'medium' || quality.polyphonic) {
+    return {
+      text: quality.polyphonic ? 'APPROX - POLYPHONIC MIX' : 'APPROX - DOMINANT F0',
+      color: [251, 191, 36],
+    };
+  }
+  return null;
+}
+
+/** 清理旋律音符：去掉碎片音、合并相邻同音、短音符的八度误判折回邻近音区 */
+function prepareNotes(rawNotes, duration) {
+  const base = (Array.isArray(rawNotes) ? rawNotes : [])
+    .filter((note) => note && Number.isFinite(note.midi) && Number.isFinite(note.start) && Number.isFinite(note.end))
+    .filter((note) => note.end > note.start)
+    .map((note) => ({
+      start: Math.max(0, note.start),
+      end: Math.max(0, note.end),
+      midi: Math.round(note.midi),
+    }))
+    .sort((a, b) => a.start - b.start);
+  if (!base.length) return [];
+  const density = duration > 0 ? base.length / duration : 0;
+  const minDuration = density > 4.5 ? 0.16 : density > 2.5 ? 0.12 : 0.1;
+  const merged = [];
+  const recent = [];
+  for (const note of base) {
+    let midi = note.midi;
+    const reference = medianOf(recent);
+    if (reference != null && Math.abs(midi - reference) >= 12 && note.end - note.start <= 0.4) {
+      const folded = midi - 12 * Math.round((midi - reference) / 12);
+      if (Math.abs(folded - reference) <= 2.5) midi = folded;
+    }
+    const last = merged[merged.length - 1];
+    if (last && last.midi === midi && note.start - last.end <= 0.1) {
+      last.end = Math.max(last.end, note.end);
+      recent.push(midi);
+      if (recent.length > 5) recent.shift();
+      continue;
+    }
+    merged.push({ start: note.start, end: note.end, midi });
+    recent.push(midi);
+    if (recent.length > 5) recent.shift();
+  }
+  const kept = merged.filter((note) => note.end - note.start >= minDuration);
+  return kept.length ? kept : merged;
 }
 
 /* ============================================================
@@ -300,19 +510,8 @@ export function renderPitchTrack(analysis, { width, height } = {}) {
   const plotW = plotRight - plotLeft;
   const plotH = plotBottom - plotTop;
 
-  const raw = analysis && analysis.pitch && Array.isArray(analysis.pitch.timeline)
-    ? analysis.pitch.timeline
-    : (analysis && Array.isArray(analysis.frames)
-        ? analysis.frames.map((frame) => ({
-            time: frame.time,
-            midi: frame.pitch && frame.pitch.midi,
-            voiced: Boolean(frame.pitch && frame.pitch.voiced),
-          }))
-        : []);
-  const points = raw
-    .filter((p) => p && p.voiced && Number.isFinite(p.midi) && Number.isFinite(p.time))
-    .map((p) => ({ time: Math.max(0, p.time), midi: p.midi }))
-    .sort((a, b) => a.time - b.time);
+  const quality = assessPitchQuality(analysis);
+  const points = cleanPitchPoints(collectVoicedPoints(analysis));
   const duration =
     Number(analysis && analysis.duration) > 0
       ? Number(analysis.duration)
@@ -321,12 +520,9 @@ export function renderPitchTrack(analysis, { width, height } = {}) {
   let low = 48;
   let high = 84;
   if (points.length) {
-    let minMidi = Infinity;
-    let maxMidi = -Infinity;
-    for (const p of points) {
-      if (p.midi < minMidi) minMidi = p.midi;
-      if (p.midi > maxMidi) maxMidi = p.midi;
-    }
+    const midis = points.map((p) => p.midi).sort((a, b) => a - b);
+    const minMidi = points.length >= 8 ? quantileSorted(midis, 0.02) : midis[0];
+    const maxMidi = points.length >= 8 ? quantileSorted(midis, 0.98) : midis[midis.length - 1];
     low = Math.floor(minMidi) - 2;
     high = Math.ceil(maxMidi) + 2;
     const minSpan = 12;
@@ -388,6 +584,10 @@ export function renderPitchTrack(analysis, { width, height } = {}) {
     for (const point of points) {
       const x = xFor(point.time);
       const y = yFor(point.midi);
+      if (y < plotTop - 1 || y > plotBottom + 1) {
+        previous = null;
+        continue;
+      }
       if (previous && point.time - previous.time <= maxGap) {
         canvas.line(previous.x, previous.y, x, y, [56, 189, 248], 4, 0.18);
         canvas.line(previous.x, previous.y, x, y, [125, 211, 252], 2, 1);
@@ -405,7 +605,10 @@ export function renderPitchTrack(analysis, { width, height } = {}) {
   canvas.hLine(plotBottom, plotLeft, plotRight, [71, 85, 105], 0.9);
   canvas.vLine(plotLeft, plotTop, plotBottom, [71, 85, 105], 0.9);
   canvas.vLine(plotRight, plotTop, plotBottom, [71, 85, 105], 0.9);
-  drawTitle(canvas, 'PITCH TRACK');
+  drawTitle(canvas, 'PITCH TRACK', pitchApproxStatus(quality) || {
+    text: 'DOMINANT F0',
+    color: [100, 116, 139],
+  });
   return canvas.toPng();
 }
 
@@ -446,31 +649,25 @@ export function renderPianoRoll(analysis, { width, height } = {}) {
   const plotW = plotRight - plotLeft;
   const plotH = plotBottom - plotTop;
 
-  const notes = (analysis && analysis.melody && Array.isArray(analysis.melody.notes)
-    ? analysis.melody.notes
-    : []
-  )
-    .filter((note) => note && Number.isFinite(note.midi) && Number.isFinite(note.start) && Number.isFinite(note.end))
-    .filter((note) => note.end > note.start)
-    .map((note) => ({
-      start: Math.max(0, note.start),
-      end: Math.max(0, note.end),
-      midi: Math.round(note.midi),
-    }));
   const duration =
     Number(analysis && analysis.duration) > 0
       ? Number(analysis.duration)
-      : Math.max(1, ...notes.map((note) => note.end), 1);
+      : Math.max(
+          1,
+          ...((analysis && analysis.melody && Array.isArray(analysis.melody.notes)
+            ? analysis.melody.notes
+            : []
+          ).map((note) => (note && Number.isFinite(note.end) ? note.end : 0))),
+        );
+  const quality = assessPitchQuality(analysis);
+  const notes = prepareNotes(analysis && analysis.melody ? analysis.melody.notes : [], duration);
 
   let low = 48;
   let high = 72;
   if (notes.length) {
-    let minMidi = Infinity;
-    let maxMidi = -Infinity;
-    for (const note of notes) {
-      if (note.midi < minMidi) minMidi = note.midi;
-      if (note.midi > maxMidi) maxMidi = note.midi;
-    }
+    const midis = notes.map((note) => note.midi).sort((a, b) => a - b);
+    const minMidi = notes.length >= 8 ? quantileSorted(midis, 0.02) : midis[0];
+    const maxMidi = notes.length >= 8 ? quantileSorted(midis, 0.98) : midis[midis.length - 1];
     low = minMidi - 2;
     high = maxMidi + 3;
     const minSpan = 24;
@@ -532,14 +729,15 @@ export function renderPianoRoll(analysis, { width, height } = {}) {
     }
   }
 
-  // 音符块（按音级着色，顶部加一点高光，便于看清换音）
+  // 音符块（按音级着色，顶部加一点高光，便于看清换音）；超出显示音域的块裁在绘图区内
   for (const note of notes) {
+    const rowTop = yForRow(note.midi);
+    if (rowTop + rowH < plotTop || rowTop > plotBottom) continue;
     const x0 = xFor(note.start);
     const x1 = Math.max(x0 + 2, xFor(note.end));
-    const rowTop = yForRow(note.midi);
     const inset = rowH >= 6 ? 1 : 0;
-    const y0 = rowTop + inset;
-    const y1 = rowTop + rowH - inset;
+    const y0 = Math.max(plotTop, rowTop + inset);
+    const y1 = Math.min(plotBottom, rowTop + rowH - inset);
     if (y1 - y0 < 1.5) continue;
     const pitchClass = ((note.midi % 12) + 12) % 12;
     const color = PITCH_CLASS_COLORS[pitchClass];
@@ -559,6 +757,9 @@ export function renderPianoRoll(analysis, { width, height } = {}) {
   canvas.hLine(plotBottom, plotLeft, plotRight, [71, 85, 105], 0.9);
   canvas.vLine(plotLeft, plotTop, plotBottom, [71, 85, 105], 0.9);
   canvas.vLine(plotRight, plotTop, plotBottom, [71, 85, 105], 0.9);
-  drawTitle(canvas, 'PIANO ROLL');
+  drawTitle(canvas, 'PIANO ROLL', pitchApproxStatus(quality) || {
+    text: 'MELODY ESTIMATE',
+    color: [100, 116, 139],
+  });
   return canvas.toPng();
 }

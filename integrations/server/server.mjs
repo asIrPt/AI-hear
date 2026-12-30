@@ -65,7 +65,12 @@ import {
   hasFfmpeg,
 } from './analyze-core.mjs';
 import { fetchMedia } from './download.mjs';
-import { renderPitchTrack, renderPianoRoll, normalizeVisualTypes } from './visualize-core.mjs';
+import {
+  renderPitchTrack,
+  renderPianoRoll,
+  normalizeVisualTypes,
+  assessPitchQuality,
+} from './visualize-core.mjs';
 import { buildProsody } from './prosody-core.mjs';
 import { correctProsodyAsr } from './classical-correct.mjs';
 import {
@@ -78,7 +83,7 @@ import {
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 /** /compare 要同时收两个文件（base64 后约 1.4 倍），单独放宽请求体上限 */
@@ -174,6 +179,7 @@ const server = http.createServer(async (req, res) => {
       const types = normalizeVisualTypes(payload.types);
       const images = {};
       const errors = {};
+      let pitchQuality = null;
 
       const toPayload = (picture) => ({
         mimeType: picture.mimeType,
@@ -201,6 +207,7 @@ const server = http.createServer(async (req, res) => {
             instruments: false,
             vocal: false,
           });
+          pitchQuality = assessPitchQuality(analysis);
           if (types.includes('pitch')) images.pitch = toPayload(renderPitchTrack(analysis, { width, height }));
           if (types.includes('pianoRoll')) images.pianoRoll = toPayload(renderPianoRoll(analysis, { width, height }));
         } catch (err) {
@@ -214,6 +221,7 @@ const server = http.createServer(async (req, res) => {
         throw new Error(Object.values(errors).join('；') || '所有图像生成失败');
       }
       const response = { ok: true, version: VERSION, images };
+      if (pitchQuality) response.pitchQuality = pitchQuality;
       if (Object.keys(errors).length) response.errors = errors;
       return send(res, 200, response);
     } catch (err) {

@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -473,7 +473,7 @@ server.registerTool(
         .boolean()
         .optional()
         .describe(
-          '是否额外返回三张 1000×500 图像：整段频谱图（JPEG）、音高轨迹（PNG）、钢琴卷帘（PNG），比逐窗 JSON 更省 token，默认 false',
+          '是否额外返回三张 1000×500 图像：整段频谱图（JPEG，带时间/频率刻度与 dB 色标）、音高轨迹（PNG）、钢琴卷帘（PNG），比逐窗 JSON 更省 token，默认 false；后两张追踪主导基频，复调/大编制混音下仅供参考，不是逐音转谱',
         ),
       image_types: z
         .array(z.enum(['spectrogram', 'pitch', 'pianoRoll']))
@@ -523,7 +523,27 @@ server.registerTool(
               mimeType: item.mimeType || (kind === 'spectrogram' ? 'image/jpeg' : 'image/png'),
             });
           }
-          if (captions.length) content.push({ type: 'text', text: `附图（按顺序）：${captions.join('、')}` });
+          if (captions.length) {
+            let caption = `附图（按顺序）：${captions.join('、')}`;
+            const hasPitch = Boolean(
+              (visual.images && visual.images.pitch) || (visual.images && visual.images.pianoRoll),
+            );
+            if (hasPitch) {
+              caption += '（音高轨迹与钢琴卷帘按主导基频估计，复调/大编制混音下仅供参考，不是逐音转谱';
+              const quality = visual.pitchQuality;
+              if (quality && quality.level !== 'high') {
+                const reason =
+                  Array.isArray(quality.reasons) && quality.reasons.length
+                    ? quality.reasons.join('、')
+                    : '置信度较低';
+                caption += `；当前${reason}`;
+              } else if (quality && quality.polyphonic) {
+                caption += '；当前疑似偏复调/密集混音';
+              }
+              caption += '）';
+            }
+            content.push({ type: 'text', text: caption });
+          }
           content.push(...pictures);
           if (visual.errors) {
             for (const [kind, message] of Object.entries(visual.errors)) {
