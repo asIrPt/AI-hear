@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.10.0**
+当前版本：**0.11.0**
 
 ## 0. 先决条件
 
@@ -222,7 +222,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.10.0","ffmpeg":true}
+{"ok":true,"version":"0.11.0","ffmpeg":true}
 ```
 
 ### HTTP 接口（不走 MCP 时）
@@ -238,7 +238,7 @@ node server.mjs
 {"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}
 ```
 
-返回 `{ "ok": true, "version": "0.10.0", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+返回 `{ "ok": true, "version": "0.11.0", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
 
 - **音色记忆（声纹比对）**：`GET /voice-memory` 列出记忆；`POST /voice-memory/remember`（`name`、`note?`、`audioBase64|url`、`filename?`、`source?`）记住一个人的音色；`POST /voice-memory/compare`（`audioBase64|url`、`name?`、`threshold?`）与记忆比对；`POST /voice-memory/compare-pair`（`a`、`b`）直接比两段；`POST /voice-memory/forget`（`name`）删除。声纹由 ASR 服务 `POST /speaker/embedding` 用 ECAPA（默认 `speechbrain/spkrec-ecapa-voxceleb`，`SPEAKER=0` 关闭；`requirements-whisper.txt` 已包含 `speechbrain` 与 `torchaudio`；Vosk 轻量安装 `requirements.txt` 仍只有 vosk，声纹默认关闭、接口返回 503 和安装提示，除非 venv 已装 speechbrain 或显式 `SPEAKER=1`；`HF_ENDPOINT` 在 `asr_server.py` 顶部、任何 `huggingface_hub` 导入前默认设为 `https://hf-mirror.com`，显式配置优先）提取，看的是说话人音色而不是音高；有伴奏时 `source: "auto"`（默认）先 Demucs 分离人声，人声轨能量占比 <1% 直接报未检测到明显人声，清唱/干声可用 `source: "original"`；`DEMUCS=0` 时 `source:"vocals"` 直接报错，`auto` 退回原音频并在 `query.warning` 里提示。按帧 RMS 去首尾静音，有效人声不足 1 秒（`SPEAKER_MIN_ACTIVE_SEC`）拒绝。主服务算余弦相似度，默认阈值 `SPEAKER_MATCH_THRESHOLD=0.50`（自标样本：同人长片段 0.62–0.91，异人 0.06–0.34；3–8 秒短语音同人只有 0.15–0.42，会偏低）；≥ 阈值输出「像同一个人」，低于阈值但任一方有效人声不足 10 秒（`SPEAKER_RELIABLE_SEC`）或分数在阈值下方 0.1 内（`SPEAKER_UNCERTAIN_MARGIN`）输出「拿不准」（`uncertain:true`），其余才「不太像同一个人」，不确认身份；比较前校验声纹模型名，不一致的旧档案跳过并在 `skippedProfiles` 列出，全部不一致或 `compare-pair` 两段模型不一致直接报错。记忆文件在 `.ai-hear/voice-memory.json`（`VOICE_MEMORY_FILE` 可改），`SPEAKER_URL`（默认 `http://127.0.0.1:8790/speaker/embedding`）、`SPEAKER_TIMEOUT_MS`、`SPEAKER_MAX_SEC` 可调。
 
@@ -340,7 +340,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.10.0",
+  "version": "0.11.0",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -367,8 +367,8 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.10.0`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.11.0`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
 
 推进规则：新增构念 / 新层走 minor，修 bug 与补端点走 patch；**发布前不允许留已知降级构念**（某条构念在真实入口上永远不可比，等同没实现）。服务重启后 `/health` 的版本要与记录里的 `analyzedBy` 一致；`impl` 只代表关系层，不代表测量侧。
 
-自检：根目录 `npm test` 会启动 Trae 与 DeepSeek Harness 两个 stdio MCP server 校验工具的 `title`/`annotations`，并跑噪声门控、音高轮廓、声音事件、可视化与流式分析测试。
+自检：根目录 `npm test` 会启动 Trae 与 DeepSeek Harness 两个 stdio MCP server 校验工具的 `title`/`annotations`，并跑噪声门控、音高轮廓、声音事件、可视化、流式分析与评测指标测试。评测集：`npm run eval` 跑内置合成回归基准（key/tempo/noise/pitch/polyphony/timbre，结果基线在 `eval/results/synthetic-baseline.json`）；`node eval/run.mjs --manifest <json>` 接入外部真实标注数据（key/tempo/noise/polyphony/instrument/pitch/lyrics；lyrics 输出 CER/WER，需要 ASR 服务）。合成基线只作回归自测，不能当公开真实录音准确率。

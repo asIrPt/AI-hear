@@ -1,0 +1,229 @@
+{
+  "name": "synthetic-baseline",
+  "description": "确定性合成回归基准（非公开真实录音准确率）",
+  "generatedAt": "2026-12-30T09:03:04.102Z",
+  "elapsedMs": 3941,
+  "suites": {
+    "key": {
+      "suite": "key",
+      "description": "24 段合成 I–IV–V–I 大小调进行，主调命中率（合成基准）",
+      "total": 24,
+      "top1Accuracy": 1,
+      "failures": [],
+      "elapsedMs": 2174
+    },
+    "tempo": {
+      "suite": "tempo",
+      "description": "7 档 60–160 BPM 合成鼓点，BPM 估计误差 ≤4%（及允许半/倍速的八度容差命中率）",
+      "total": 7,
+      "hitRate": 0.7143,
+      "octaveToleranceHitRate": 1,
+      "cases": [
+        {
+          "bpm": 60,
+          "estimated": 60.3,
+          "match": true,
+          "octaveMatch": false,
+          "ratio": 1.005,
+          "mode": "exact"
+        },
+        {
+          "bpm": 75,
+          "estimated": 75.1,
+          "match": true,
+          "octaveMatch": false,
+          "ratio": 1.0015,
+          "mode": "exact"
+        },
+        {
+          "bpm": 90,
+          "estimated": 89.8,
+          "match": true,
+          "octaveMatch": false,
+          "ratio": 0.9977,
+          "mode": "exact"
+        },
+        {
+          "bpm": 100,
+          "estimated": 99.6,
+          "match": true,
+          "octaveMatch": false,
+          "ratio": 0.9956,
+          "mode": "exact"
+        },
+        {
+          "bpm": 120,
+          "estimated": 119.1,
+          "match": true,
+          "octaveMatch": false,
+          "ratio": 0.9922,
+          "mode": "exact"
+        },
+        {
+          "bpm": 140,
+          "estimated": 69.8,
+          "match": false,
+          "octaveMatch": true,
+          "ratio": 0.4988,
+          "mode": "half"
+        },
+        {
+          "bpm": 160,
+          "estimated": 80.4,
+          "match": false,
+          "octaveMatch": true,
+          "ratio": 0.5023,
+          "mode": "half"
+        }
+      ],
+      "elapsedMs": 630
+    },
+    "noise": {
+      "suite": "noise",
+      "description": "白噪声 vs 静音/纯音/和弦音乐，噪声门控二分类",
+      "total": 5,
+      "tp": 2,
+      "fp": 0,
+      "tn": 3,
+      "fn": 0,
+      "accuracy": 1,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "cases": [
+        {
+          "id": "white-noise-1",
+          "truth": true,
+          "pred": true
+        },
+        {
+          "id": "white-noise-2",
+          "truth": true,
+          "pred": true
+        },
+        {
+          "id": "silence",
+          "truth": false,
+          "pred": false
+        },
+        {
+          "id": "pure-tone",
+          "truth": false,
+          "pred": false
+        },
+        {
+          "id": "music-chords",
+          "truth": false,
+          "pred": false
+        }
+      ],
+      "elapsedMs": 229
+    },
+    "pitch": {
+      "suite": "pitch",
+      "description": "3 段纯音旋律（C3–E5），逐帧音高误差（音分）；合成基准只验证单声部准确性",
+      "total": 304,
+      "medianAbsCents": 0.6,
+      "p90AbsCents": 1.5,
+      "within50Cents": 1,
+      "elapsedMs": 149
+    },
+    "polyphony": {
+      "suite": "polyphony",
+      "description": "单人旋律/拟人声/独奏弦乐 vs 复调和弦混音，音高可靠度的复调标记二分类（含单人语音不误报）",
+      "total": 5,
+      "tp": 2,
+      "fp": 0,
+      "tn": 3,
+      "fn": 0,
+      "accuracy": 1,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "cases": [
+        {
+          "id": "solo-pure-melody",
+          "truth": false,
+          "pred": false,
+          "level": "high",
+          "reasons": []
+        },
+        {
+          "id": "solo-vocal-like",
+          "truth": false,
+          "pred": false,
+          "level": "medium",
+          "reasons": [
+            "有声段占比偏低"
+          ]
+        },
+        {
+          "id": "solo-sustained",
+          "truth": false,
+          "pred": false,
+          "level": "high",
+          "reasons": []
+        },
+        {
+          "id": "poly-chords-and-fast-melody",
+          "truth": true,
+          "pred": true,
+          "level": "high",
+          "reasons": []
+        },
+        {
+          "id": "poly-key-chords",
+          "truth": true,
+          "pred": true,
+          "level": "low",
+          "reasons": [
+            "音高清晰度偏低",
+            "有声段占比偏低"
+          ]
+        }
+      ],
+      "elapsedMs": 434
+    },
+    "timbre": {
+      "suite": "timbre",
+      "description": "6 类合成音色片段（钢琴/弦乐/贝斯/鼓/管乐/合成器），启发式乐器分类 top-1/top-3；合成基准，不代表真实录音准确率",
+      "total": 6,
+      "top1Accuracy": 0.5,
+      "top3Accuracy": 0.6667,
+      "failures": [
+        {
+          "id": "timbre-鼓/打击乐",
+          "truth": "鼓/打击乐",
+          "pred": "合成器",
+          "candidates": [
+            "合成器",
+            "钢琴",
+            "鼓/打击乐"
+          ]
+        },
+        {
+          "id": "timbre-管乐",
+          "truth": "管乐",
+          "pred": "弦乐",
+          "candidates": [
+            "弦乐",
+            "钢琴",
+            "吉他"
+          ]
+        },
+        {
+          "id": "timbre-合成器",
+          "truth": "合成器",
+          "pred": "弦乐",
+          "candidates": [
+            "弦乐",
+            "钢琴",
+            "吉他"
+          ]
+        }
+      ],
+      "elapsedMs": 325
+    }
+  },
+  "version": "0.11.0"
+}

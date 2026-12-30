@@ -4,7 +4,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.10.0**
+> 当前版本：**0.11.0**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -36,6 +36,7 @@
 - **可视化图像（频谱图 / 音高轨迹 / 钢琴卷帘）**：`POST /visualize` 一次生成三张 1000×500 图——频谱图（ffmpeg `showspectrumpic`，JPEG，带时间秒刻度、对数频率 Hz 刻度与 dB 色标；老版本 ffmpeg 不认识 `fscale` 时会自动退回 `legend=1` 旧参数，再不行退回不带图例，保证不会因刻度把频谱图弄挂）、音高轨迹（逐帧音高线 + 音名/秒刻度，PNG）、钢琴卷帘（按半音行画旋律音符块，左侧钢琴键盘，PNG）。音高轨迹先做 3 点中值去毛刺、低清晰度八度误判折回邻近音区，并用 2%–98% 分位裁剪显示音域；卷帘会去掉碎片音、合并相邻同音。两者追踪的是**主导基频**，不是复调转谱：音高可靠度结合清晰度、跳动、音符密度与持续伴奏和弦判断（单人语音/清唱即使音高起伏也不会被标成复调），偏复调时图右上角标 `APPROX: POLYPHONIC`、低置信标 `LOW CONFIDENCE`，`/visualize` 返回 `pitchQuality`（`level`/`polyphonic`/`reasons`/`metrics`），MCP 附图说明也会提醒“仅供参考、不是逐音转谱”；`types` 可只选其中几张，`/spectrogram` 仍保留只取频谱图。MCP 的 `analyze_music` 传 `image: true` 会附带这三张图，`image_types` 可只取其中几张；音高轨迹与钢琴卷帘用纯 JS 画 PNG，不依赖 canvas 或额外 npm 包
 - **通用音频嵌入「耳朵」**：`POST /audio/embedding` 把整段音频转成 768 维 L2 归一化向量（ASR 服务 AST AudioSet 池化表示，复用已加载的 AST 模型，不额外下载模型），可直接接入模型/检索器/聚类；长音频按 10 秒窗口分段提取后平均，超过 30 个窗口（`AUDIO_EMBEDDING_MAX_WINDOWS`）时均匀采样覆盖全曲。`POST /audio/similarity` 直接返回两段音频嵌入的余弦相似度；MCP 工具为 `embed_audio` 与 `audio_similarity`（DeepSeek Harness 与 Trae 插件均提供）。`AUDIO_EMBEDDING=0` 可关闭；需要 ASR 的 Whisper/transformers 环境（Vosk 轻量安装没有 torch/transformers）
 - **实时流式分析**：`POST /stream`（chunked HTTP，响应 `application/x-ndjson`）或 `WS /stream`（WebSocket，二进制帧送 PCM、文本帧收 JSON）接收原始 PCM 分片（默认 16kHz 单声道 int16le，可调 `sampleRate` / `frameSize` / `hopSize` / `bands`，`format=f32le` 支持 Float32），逐帧输出音高（MIDI/音名/频率/音分/清晰度）、响度（rms/dB）、色度、音色与对数频段 `bands`，并按时间更新实时调性 `key` 与粗略 `tempo`（BPM）。每个连接独立状态、互不影响；核心 `StreamAnalyzer` 在 `music-analyzer.js` 里，浏览器/Node 均可复用。MCP stdio 是请求-响应，不用于长连接流式；实时场景请直接连 8787 的 HTTP/WS
+- **评测集与指标**：`npm run eval`（`eval/run.mjs`）提供确定性合成回归基准（调性、BPM、噪声门控、逐帧音高音分误差、复调标记、启发式音色 top-1/3），结果写入 `eval/results/synthetic-baseline.json`；`--manifest <json>` 可接入外部真实标注数据集（同上维度 + 乐器 + 歌词 CER/WER，歌词需 ASR 服务）。合成基线只做防回归，真实录音的公开准确率需用带标注数据跑清单后得出
 
 ## 仓库结构
 
@@ -48,11 +49,12 @@ ai-hear/
 ├─ manifest.json            # 机器可读的 bot 安装清单
 ├─ scripts/install.mjs      # 一键安装器
 ├─ scripts/autostart.mjs    # Windows 登录自启 8787 / 8790（可选，不改仓库外文件）
+├─ eval/                    # 评测集：指标核心、合成回归基准、外部标注清单运行器
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ voice-input/             # 独立的本机热键语音输入（设置窗口 + 宿主，不绑定 Trae）
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.10.0）
+├─ VERSION                  # 仓库版本（0.11.0）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -453,7 +455,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.10.0","ffmpeg":true}
+{"ok":true,"version":"0.11.0","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -494,7 +496,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.10.0","ffmpeg":true}
+{"ok":true,"version":"0.11.0","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -663,7 +665,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 ```json
 {
   "ok": true,
-  "version": "0.10.0",
+  "version": "0.11.0",
   "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
   "correctedText": null,
   "classicalCorrection": null,
@@ -1005,21 +1007,68 @@ SILK 默认按 24000Hz 解码（QQ 语音常用）。如果遇到 16000Hz 等特
 $env:SILK_SAMPLE_RATE = "16000"
 ```
 
+## 评测集
+
+仓库提供 `eval/` 评测框架与内置确定性合成基准（回归自测用），以及接入外部**真实标注数据集**的清单运行器。合成基准用于防回归，**不能当作真实录音上的公开准确率**；真正可发表/对外报的准确率请用 `--manifest` 跑带标注的数据集（如 MIR-1K / MedleyDB / MUSDB18 等公开数据，以及人工校对过歌词的版权合规音频）。
+
+```bash
+npm run eval                                   # 运行内置合成基准
+node eval/run.mjs --suite key,tempo,noise      # 只跑指定子集
+node eval/run.mjs --json eval/results/synthetic-baseline.json
+node eval/run.mjs --manifest eval/my-dataset.json
+```
+
+内置合成基准覆盖：
+
+| 子集 | 内容 | 指标 |
+|---|---|---|
+| `key` | 12 个调 × 大/小调 = 24 段合成 I–IV–V–I 进行 | 调性 top-1 准确率 |
+| `tempo` | 60/75/90/100/120/140/160 BPM 合成鼓点 | ±4% 命中率、允许半/倍速的八度容差命中率 |
+| `noise` | 白噪声 vs 静音 / 纯音 / 和弦音乐 | 二分类 accuracy / precision / recall / F1 |
+| `pitch` | 3 段 C3–E5 单声部旋律 | 逐帧音高误差中位数 / P90（音分）、±50 音分命中率 |
+| `polyphony` | 单人旋律 / 拟人声 / 独奏弦乐 vs 复调和弦混音 | 复调标记二分类 accuracy / precision / recall / F1（验证单人语音不误报） |
+| `timbre` | 6 类合成音色（钢琴/弦乐/贝斯/鼓/管乐/合成器） | 启发式乐器分类 top-1 / top-3 |
+
+当前合成基线（`eval/results/synthetic-baseline.json`）：key 24/24；tempo 直接命中 5/7、八度容差 7/7（140/160 被估成半速 70/80，属节拍二义性）；noise / polyphony 全对；pitch 中位误差 0.6 音分、±50 音分命中 100%；合成音色启发式 top-1 50%、top-3 66.7%（暴露启发式在鼓/管乐/合成器上的短板，真实录音需外部标注集复核）。
+
+外部清单（`--manifest <json>`，`audio` 路径相对清单所在目录）示例：
+
+```json
+{
+  "name": "my-eval",
+  "items": [
+    { "type": "key", "id": "song-1", "audio": "audio/song1.mp3", "key": "C 大调" },
+    { "type": "tempo", "id": "song-1", "audio": "audio/song1.mp3", "bpm": 120 },
+    { "type": "noise", "id": "noise-1", "audio": "audio/noise1.wav", "noise": true },
+    { "type": "polyphony", "id": "mix-1", "audio": "audio/mix1.mp3", "polyphonic": true },
+    { "type": "instrument", "id": "piano-1", "audio": "audio/piano.mp3", "instrument": "钢琴" },
+    { "type": "pitch", "id": "melody-1", "audio": "audio/melody.wav",
+      "notes": [{ "start": 0, "end": 1, "midi": 60 }] },
+    { "type": "lyrics", "id": "song-1", "audio": "audio/song1.mp3",
+      "reference": "人工校对后的歌词文本", "language": "zh" }
+  ]
+}
+```
+
+- 音高/调性/BPM/噪声/复调/乐器条目走本地分析内核；`lyrics` 条目把音频发给 ASR 服务（默认 `http://127.0.0.1:8790/transcribe`，可用 `--asr-url` 或清单里的 `asrUrl` 改），与 `reference` 比较输出 **CER**（去标点/空白/大小写后的字符编辑距离 ÷ 参考字符数，中文主指标）与 **WER**（空格分词词错误率），并给出 micro/macro CER 与逐条明细。
+- 调性条目也支持 `"tonic": "C", "mode": "major|minor"`；歌词条目可选 `speech: true` / `demucs: false` 控制 ASR 路径；不存在的可选字段不会静默造数，缺少参考文本的条目会被跳过。
+- 指标实现与测试见 `eval/core.mjs`、`eval/run.mjs`、`tests/eval-core.test.mjs`；`npm test` 会一并跑指标单测。
+
 ## 版本
 
-当前仓库版本 **0.10.0**，见根目录 `VERSION`。
+当前仓库版本 **0.11.0**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.10.0
-- `integrations/server/package.json`：0.10.0
-- `integrations/asr`：0.10.0
-- Koishi / Discord / Telegram / WeChat 适配器：0.10.0
-- Mirai 插件描述：0.10.0
-- `integrations/deepseek-harness`：0.10.0
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.10.0
-- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.10.0
-- `integrations/workbuddy`：0.10.0
-- `trae-plugin`：0.10.0
-- `manifest.json` / `AGENTS.md`：0.10.0
+- `package.json`（分析内核）：0.11.0
+- `integrations/server/package.json`：0.11.0
+- `integrations/asr`：0.11.0
+- Koishi / Discord / Telegram / WeChat 适配器：0.11.0
+- Mirai 插件描述：0.11.0
+- `integrations/deepseek-harness`：0.11.0
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.11.0
+- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.11.0
+- `integrations/workbuddy`：0.11.0
+- `trae-plugin`：0.11.0
+- `manifest.json` / `AGENTS.md`：0.11.0
 
 ## 已知限制
 
