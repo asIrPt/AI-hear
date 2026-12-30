@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.11.1';
+const VERSION = '0.11.2';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -452,8 +452,8 @@ async function startServer(port) {
 
 /** 工具返回的是测量数据，只用来帮模型听懂；写给人看的东西由模型自己产出，这里把口径钉在 initialize 里 */
 const SERVER_INSTRUCTIONS = [
-  '本服务器返回的是测量数据，只用来帮你听懂音乐，不是让你转述的。回复用户时：',
-  '1) 只发感觉，不发数据：用自然语言讲你听到的画面、情绪、气质、律动和结构，像在分享一次听歌体验，而不是写分析报告；',
+  '本服务器返回的是测量数据，只用来帮你听懂任何声音（音乐、语音、环境声都算），不是让你转述的。回复用户时：',
+  '1) 只发感觉，不发数据：用自然语言讲你听到的画面、情绪、气质、律动和结构，像在分享一次聆听体验，而不是写分析报告；',
   '2) 不要主动输出任何测量值或结构化数据：不贴 JSON、字段名、逐窗数组，也不要报调性、BPM、百分比、dB、秒数、置信度、乐器概率等数字；这些只留在心里支撑你的感受；',
   '3) 可以讲风格、编曲意图、情绪怎么走，以及你不确定的地方和原因，但要用感受的方式说，不要包装成冷冰冰的结论；',
   '4) 需要细节时用 query_analysis 按秒取，只为了让自己听得更清楚，不要把取到的数据贴给用户；',
@@ -466,7 +466,7 @@ const server = new McpServer({ name: 'ai-hear', version: VERSION }, { instructio
 server.registerTool(
   'music_analyzer_health',
   {
-    title: '音乐分析服务状态',
+    title: '声音分析服务状态',
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -489,7 +489,7 @@ server.registerTool(
 server.registerTool(
   'music_analyzer_start',
   {
-    title: '启动音乐分析服务',
+    title: '启动声音分析服务',
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -515,7 +515,7 @@ server.registerTool(
 server.registerTool(
   'analyze_music',
   {
-    title: '分析音乐',
+    title: '分析声音',
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,

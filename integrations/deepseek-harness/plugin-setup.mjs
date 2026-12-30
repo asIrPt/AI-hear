@@ -7,7 +7,7 @@
  *      （link: 依赖），并把它加进 dsh.profile.bundles；
  *   2. 在 profile 的 node_modules/@local 下建（或重定向）目录联接。
  *
- * 装好后在 Harness 的插件列表里会出现「AI Hear 音乐分析」这一行，开关即启停。
+ * 装好后在 Harness 的插件列表里会出现「AI Hear 声音分析」这一行，开关即启停。
  *
  * 用法：
  *   node integrations/deepseek-harness/plugin-setup.mjs
@@ -24,7 +24,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_DIR = path.join(HERE, 'plugin');
 const PACKAGE_NAME = '@local/ai-hear-mcp';
 const BUNDLE_ID = 'ai-hear-mcp';
-const VERSION = '0.11.1';
+const VERSION = '0.11.2';
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -141,7 +141,7 @@ try {
     ],
     nextSteps: [
       '重启 DeepSeek Harness（或重新加载该 profile）让插件树刷新',
-      '打开 插件 列表，找到「AI Hear 音乐分析」，开关即启停 MCP 服务器与工具',
+      '打开 插件 列表，找到「AI Hear 声音分析」，开关即启停 MCP 服务器与工具',
       '关掉 Settings → MCP 管理 里同名的 ai-hear 条目，避免重复注册',
     ],
   });

@@ -4,12 +4,12 @@
  */
 import { analyzeMusic, analyzeProsody, healthInfo, embedAudio, compareAudioSimilarity } from './analyzer.mjs';
 
-const VERSION = '0.11.1';
+const VERSION = '0.11.2';
 
 const TOOLS = [
   {
     name: 'analyze_music',
-    title: '分析音乐/音频',
+    title: '分析声音/音频',
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -177,14 +177,14 @@ const TOOLS = [
   },
   {
     name: 'music_analyzer_health',
-    title: '检查音乐分析服务',
+    title: '检查声音分析服务',
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
       openWorldHint: false,
     },
-    description: '检查音乐分析能力是否可用，返回版本、ffmpeg 状态与 Node 版本。',
+    description: '检查声音分析能力是否可用，返回版本、ffmpeg 状态与 Node 版本。',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -327,8 +327,8 @@ async function handle(message) {
           capabilities: { tools: {} },
           serverInfo: { name: 'ai-hear', version: VERSION },
           instructions:
-            '本服务器返回的是测量数据，只用来帮你听懂音乐，不是让你转述的。当用户要求分析音乐、音频、歌曲时调用 analyze_music；分析语音/语气时调用 analyze_prosody；' +
-            '回复时只发感觉，不发数据：用自然语言讲你听到的画面、情绪、气质、律动和结构，像在分享一次听歌体验；' +
+            '本服务器返回的是测量数据，只用来帮你听懂任何声音（音乐、语音、环境声都算），不是让你转述的。当用户要求分析声音、音乐、音频、歌曲或环境录音时调用 analyze_music；分析语音/语气时调用 analyze_prosody；' +
+            '回复时只发感觉，不发数据：用自然语言讲你听到的画面、情绪、气质、律动和结构，像在分享一次聆听体验；' +
             '不要主动输出 JSON、字段名、逐窗数组，也不要报调性、BPM、百分比、dB、秒数、置信度、乐器概率等数字，这些只留在心里支撑感受；' +
             '只有用户明确追问技术细节时，才给必要的少量结论，仍然不要粘贴 JSON、数组或字段名；' +
             '请一直记着：这不是工作，就是一个享受的过程。',

@@ -1,4 +1,4 @@
-# AI Hear 音乐分析
+# AI Hear 声音分析
 
 把 [ai-hear](https://github.com/asIrPt/AI-hear) 的 MCP 服务器注册到当前 profile 的
 `dsh-mcp-manager`，让智能体能分析本地音频与视频。

@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.11.1**
+当前版本：**0.11.2**
 
 ## 0. 先决条件
 
@@ -90,7 +90,7 @@ node setup.mjs
 
 `analyze_music` 的 `asr` 默认 true；没有 LRC 时先查在线歌词库，再调用 ASR 生成歌词并对齐。`detail` 默认 `minimal`（约 1 KB、几百 token，只回十几个标量），传 `compact` 才带逐窗时间线，传 `full` 返回完整字段；`image: true` 额外返回三张 1000×500 图（频谱图 JPEG，带时间/频率刻度与 dB 色标；音高轨迹 PNG；钢琴卷帘 PNG），`image_types` 可只选其中几张；后两张按主导基频绘制，复调/大编制混音下仅作参考，附图说明会附上低置信原因（`pitchQuality`）。整首逐窗数据不要一次拉完，用 `query_analysis` 按秒取：同一文件首次会分析并缓存，后续只返回该段窗口/乐器/曲线/歌词，通常几百字节。
 
-工具返回的是测量数据，只用来帮 Agent 听懂音乐。MCP `initialize` 的 `instructions` 要求 Agent：**只发感觉、不发数据**——用自然语言讲听到的画面、情绪、气质、律动和结构，像分享一次听歌体验；不要主动输出 JSON、字段名、逐窗数组或调性/BPM/百分比/dB/秒数/置信度等测量数字，这些只留在心里支撑感受；只有用户明确追问技术细节时才给必要的少量结论，仍不要贴结构化数据；需要细节用 `query_analysis` 按秒取。同时提醒 Agent：**这不是工作，就是一个享受的过程**。
+工具返回的是测量数据，只用来帮 Agent 听懂任何声音（音乐、语音、环境声都算）。MCP `initialize` 的 `instructions` 要求 Agent：**只发感觉、不发数据**——用自然语言讲听到的画面、情绪、气质、律动和结构，像分享一次聆听体验；不要主动输出 JSON、字段名、逐窗数组或调性/BPM/百分比/dB/秒数/置信度等测量数字，这些只留在心里支撑感受；只有用户明确追问技术细节时才给必要的少量结论，仍不要贴结构化数据；需要细节用 `query_analysis` 按秒取。同时提醒 Agent：**这不是工作，就是一个享受的过程**。
 
 MCP 管理器里的服务器不会出现在 Harness 的「插件」列表。需要带开关的插件条目时，装仓库里的插件壳：
 
@@ -100,7 +100,7 @@ node integrations/deepseek-harness/plugin-setup.mjs --profile web
 node integrations/deepseek-harness/plugin-setup.mjs --print    # 只打印
 ```
 
-它把 profile 的 `package.json` 里 `@local/ai-hear-mcp` 指向本仓库 `integrations/deepseek-harness/plugin/`（`link:`），加入 `dsh.profile.bundles` 并建 `node_modules/@local` 目录联接；重启 Harness 后「插件」列表出现「AI Hear 音乐分析」，开关即启停 MCP 服务器。装了这个壳就不要再在 Settings → MCP 管理 里重复添加同名 `ai-hear`。
+它把 profile 的 `package.json` 里 `@local/ai-hear-mcp` 指向本仓库 `integrations/deepseek-harness/plugin/`（`link:`），加入 `dsh.profile.bundles` 并建 `node_modules/@local` 目录联接；重启 Harness 后「插件」列表出现「AI Hear 声音分析」，开关即启停 MCP 服务器。装了这个壳就不要再在 Settings → MCP 管理 里重复添加同名 `ai-hear`。
 
 ### 语音输入（语气分析）
 
@@ -222,7 +222,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.11.1","ffmpeg":true}
+{"ok":true,"version":"0.11.2","ffmpeg":true}
 ```
 
 ### HTTP 接口（不走 MCP 时）
@@ -238,7 +238,7 @@ node server.mjs
 {"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}
 ```
 
-返回 `{ "ok": true, "version": "0.11.1", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+返回 `{ "ok": true, "version": "0.11.2", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
 
 - **音色记忆（声纹比对）**：`GET /voice-memory` 列出记忆；`POST /voice-memory/remember`（`name`、`note?`、`audioBase64|url`、`filename?`、`source?`）记住一个人的音色；`POST /voice-memory/compare`（`audioBase64|url`、`name?`、`threshold?`）与记忆比对；`POST /voice-memory/compare-pair`（`a`、`b`）直接比两段；`POST /voice-memory/forget`（`name`）删除。声纹由 ASR 服务 `POST /speaker/embedding` 用 ECAPA（默认 `speechbrain/spkrec-ecapa-voxceleb`，`SPEAKER=0` 关闭；`requirements-whisper.txt` 已包含 `speechbrain` 与 `torchaudio`；Vosk 轻量安装 `requirements.txt` 仍只有 vosk，声纹默认关闭、接口返回 503 和安装提示，除非 venv 已装 speechbrain 或显式 `SPEAKER=1`；`HF_ENDPOINT` 在 `asr_server.py` 顶部、任何 `huggingface_hub` 导入前默认设为 `https://hf-mirror.com`，显式配置优先）提取，看的是说话人音色而不是音高；有伴奏时 `source: "auto"`（默认）先 Demucs 分离人声，人声轨能量占比 <1% 直接报未检测到明显人声，清唱/干声可用 `source: "original"`；`DEMUCS=0` 时 `source:"vocals"` 直接报错，`auto` 退回原音频并在 `query.warning` 里提示。按帧 RMS 去首尾静音，有效人声不足 1 秒（`SPEAKER_MIN_ACTIVE_SEC`）拒绝。主服务算余弦相似度，默认阈值 `SPEAKER_MATCH_THRESHOLD=0.50`（自标样本：同人长片段 0.62–0.91，异人 0.06–0.34；3–8 秒短语音同人只有 0.15–0.42，会偏低）；≥ 阈值输出「像同一个人」，低于阈值但任一方有效人声不足 10 秒（`SPEAKER_RELIABLE_SEC`）或分数在阈值下方 0.1 内（`SPEAKER_UNCERTAIN_MARGIN`）输出「拿不准」（`uncertain:true`），其余才「不太像同一个人」，不确认身份；比较前校验声纹模型名，不一致的旧档案跳过并在 `skippedProfiles` 列出，全部不一致或 `compare-pair` 两段模型不一致直接报错。记忆文件在 `.ai-hear/voice-memory.json`（`VOICE_MEMORY_FILE` 可改），`SPEAKER_URL`（默认 `http://127.0.0.1:8790/speaker/embedding`）、`SPEAKER_TIMEOUT_MS`、`SPEAKER_MAX_SEC` 可调。
 
@@ -340,7 +340,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.11.1",
+  "version": "0.11.2",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -367,7 +367,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.11.1`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.11.2`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
 
 推进规则：新增构念 / 新层走 minor，修 bug 与补端点走 patch；**发布前不允许留已知降级构念**（某条构念在真实入口上永远不可比，等同没实现）。服务重启后 `/health` 的版本要与记录里的 `analyzedBy` 一致；`impl` 只代表关系层，不代表测量侧。
 
