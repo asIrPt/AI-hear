@@ -3,12 +3,29 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { analyzeBuffer, buildSummary, buildCompactSummary, hasFfmpeg } from './analyze-core.mjs';
+import {
+  analyzeBuffer,
+  buildSummary,
+  buildCompactSummary,
+  renderSpectrogram,
+  hasFfmpeg,
+} from './analyze-core.mjs';
+import {
+  renderPitchTrack,
+  renderPianoRoll,
+  normalizeVisualTypes,
+} from './visualize-core.mjs';
 import { buildProsody } from './prosody-core.mjs';
 import { fetchMedia } from './download.mjs';
 import { correctProsodyAsr } from './classical-correct.mjs';
 
-const VERSION = '0.7.5';
+const IMAGE_LABELS = {
+  spectrogram: '频谱图',
+  pitch: '音高轨迹',
+  pianoRoll: '钢琴卷帘',
+};
+
+const VERSION = '0.8.0';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
 
 export async function analyzeMusic(
@@ -23,6 +40,8 @@ export async function analyzeMusic(
   vocalSource = 'auto',
   mediaUrl = '',
   classical = false,
+  image = false,
+  imageTypes = null,
 ) {
   const link = (mediaUrl || '').trim();
   let buffer;
@@ -71,7 +90,43 @@ export async function analyzeMusic(
     detail === 'full'
       ? buildSummary(analysis, alignment, filename, asrResult, lyricsLookup)
       : buildCompactSummary(analysis, alignment, filename, asrResult, lyricsLookup);
-  return source ? { ...summary, source } : summary;
+  const result = source ? { ...summary, source } : summary;
+  if (image === true) {
+    const types = normalizeVisualTypes(imageTypes);
+    const images = [];
+    const imageErrors = {};
+    const pushImage = (kind, picture) => {
+      images.push({
+        kind,
+        label: IMAGE_LABELS[kind],
+        mimeType: picture.mimeType,
+        base64: picture.base64,
+        width: picture.width,
+        height: picture.height,
+        bytes: picture.bytes,
+      });
+    };
+    if (types.includes('spectrogram')) {
+      try {
+        pushImage('spectrogram', await renderSpectrogram(buffer, filename, { width: 1000, height: 500 }));
+      } catch (err) {
+        imageErrors.spectrogram = err && err.message ? err.message : String(err);
+      }
+    }
+    if (types.includes('pitch') || types.includes('pianoRoll')) {
+      try {
+        if (types.includes('pitch')) pushImage('pitch', renderPitchTrack(analysis, { width: 1000, height: 500 }));
+        if (types.includes('pianoRoll')) pushImage('pianoRoll', renderPianoRoll(analysis, { width: 1000, height: 500 }));
+      } catch (err) {
+        const message = err && err.message ? err.message : String(err);
+        if (types.includes('pitch')) imageErrors.pitch = message;
+        if (types.includes('pianoRoll')) imageErrors.pianoRoll = message;
+      }
+    }
+    result.images = images;
+    if (Object.keys(imageErrors).length) result.imageErrors = imageErrors;
+  }
+  return result;
 }
 
 export async function analyzeProsody(filePath, asr = true, asrUrl, language = '', classical = false, title = '') {

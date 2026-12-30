@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.7.5';
+const VERSION = '0.8.0';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -93,30 +93,33 @@ async function ensureService(endpoint) {
   }
 }
 
-/** /analyze 地址换成 /spectrogram */
-function spectrogramUrl(endpoint) {
+/** /analyze 地址换成 /visualize */
+function visualizeUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
   return value.endsWith('/analyze')
-    ? `${value.slice(0, -'/analyze'.length)}/spectrogram`
-    : `${value}/spectrogram`;
+    ? `${value.slice(0, -'/analyze'.length)}/visualize`
+    : `${value}/visualize`;
 }
 
-async function fetchSpectrogram(source, endpoint, width = 1000, height = 500) {
+async function fetchVisualizations(source, endpoint, types, width = 1000, height = 500) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 120000);
+  const timer = setTimeout(() => controller.abort(), 180000);
   try {
-    const response = await fetch(spectrogramUrl(endpoint), {
+    const response = await fetch(visualizeUrl(endpoint), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       signal: controller.signal,
-      body: JSON.stringify(
-        source.url
-          ? { url: source.url, width, height }
-          : { audioBase64: source.buffer.toString('base64'), filename: source.filename, width, height },
-      ),
+      body: JSON.stringify({
+        ...(source.url
+          ? { url: source.url }
+          : { audioBase64: source.buffer.toString('base64'), filename: source.filename }),
+        ...(Array.isArray(types) && types.length ? { types } : {}),
+        width,
+        height,
+      }),
     });
     const data = await response.json();
-    if (!data.ok) throw new Error(data.error || '频谱图服务返回异常');
+    if (!data.ok) throw new Error(data.error || '图像服务返回异常');
     return data;
   } finally {
     clearTimeout(timer);
@@ -469,10 +472,16 @@ server.registerTool(
       image: z
         .boolean()
         .optional()
-        .describe('是否额外返回一张 1000×500 的整段频谱图（PNG），比逐窗 JSON 更省 token，默认 false'),
+        .describe(
+          '是否额外返回三张 1000×500 图像：整段频谱图（JPEG）、音高轨迹（PNG）、钢琴卷帘（PNG），比逐窗 JSON 更省 token，默认 false',
+        ),
+      image_types: z
+        .array(z.enum(['spectrogram', 'pitch', 'pianoRoll']))
+        .optional()
+        .describe('可选，配合 image:true 指定只返回哪几张图，默认全部三张'),
     },
   },
-  async ({ file_path, url: mediaUrl, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal, vocal_source, classical, image }) => {
+  async ({ file_path, url: mediaUrl, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal, vocal_source, classical, image, image_types }) => {
     if (!file_path && !mediaUrl) return errorResult('需要 file_path 或 url（二选一）');
     if (file_path && mediaUrl) return errorResult('file_path 与 url 只能二选一');
     try {
@@ -492,18 +501,37 @@ server.registerTool(
       );
       const content = [{ type: 'text', text: `${data.text}\n\n${JSON.stringify(data.result)}` }];
       if (image === true) {
+        const labels = {
+          spectrogram: '频谱图',
+          pitch: '音高轨迹',
+          pianoRoll: '钢琴卷帘',
+        };
         try {
           const source = mediaUrl
             ? { url: mediaUrl }
             : { buffer: await fs.readFile(path.resolve(file_path)), filename: path.basename(file_path) };
-          const picture = await fetchSpectrogram(source, endpoint);
-          content.push({
-            type: 'image',
-            data: picture.imageBase64,
-            mimeType: picture.mimeType || 'image/png',
-          });
+          const visual = await fetchVisualizations(source, endpoint, image_types);
+          const captions = [];
+          const pictures = [];
+          for (const kind of ['spectrogram', 'pitch', 'pianoRoll']) {
+            const item = visual.images && visual.images[kind];
+            if (!item) continue;
+            captions.push(labels[kind]);
+            pictures.push({
+              type: 'image',
+              data: item.imageBase64,
+              mimeType: item.mimeType || (kind === 'spectrogram' ? 'image/jpeg' : 'image/png'),
+            });
+          }
+          if (captions.length) content.push({ type: 'text', text: `附图（按顺序）：${captions.join('、')}` });
+          content.push(...pictures);
+          if (visual.errors) {
+            for (const [kind, message] of Object.entries(visual.errors)) {
+              content.push({ type: 'text', text: `${labels[kind] || kind}生成失败：${message}` });
+            }
+          }
         } catch (err) {
-          content.push({ type: 'text', text: `频谱图生成失败：${err && err.message ? err.message : err}` });
+          content.push({ type: 'text', text: `图像生成失败：${err && err.message ? err.message : err}` });
         }
       }
       return { content };

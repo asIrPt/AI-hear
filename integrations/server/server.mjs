@@ -25,6 +25,16 @@
  *       "b": { "audioBase64": "...", "filename": "b.mp3" }
  *     }
  *     只比测量量（构念/表示/状态/交接），不产出情感或标签；响应 { ok, version, result }
+ *   POST /visualize
+ *     {
+ *       "audioBase64": "...",     // 与 url 二选一
+ *       "url": "https://...",
+ *       "filename": "song.mp3",
+ *       "types": ["spectrogram", "pitch", "pianoRoll"], // 可选，默认全部三张
+ *       "width": 1000, "height": 500 // 可选
+ *     }
+ *     返回 { ok, version, images: { spectrogram?, pitch?, pianoRoll? }, errors? }；
+ *     频谱图走 ffmpeg（JPEG），音高轨迹与钢琴卷帘用纯 JS 画 PNG。只取频谱图仍可用 /spectrogram。
  *   POST /prosody
  *     {
  *       "audioBase64": "...",     // 与 url 二选一；语音输入直接喂这里
@@ -55,6 +65,7 @@ import {
   hasFfmpeg,
 } from './analyze-core.mjs';
 import { fetchMedia } from './download.mjs';
+import { renderPitchTrack, renderPianoRoll, normalizeVisualTypes } from './visualize-core.mjs';
 import { buildProsody } from './prosody-core.mjs';
 import { correctProsodyAsr } from './classical-correct.mjs';
 import {
@@ -67,7 +78,7 @@ import {
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.7.5';
+const VERSION = '0.8.0';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 /** /compare 要同时收两个文件（base64 后约 1.4 倍），单独放宽请求体上限 */
@@ -144,6 +155,69 @@ const server = http.createServer(async (req, res) => {
       });
     } catch (err) {
       console.error('[spectrogram]', err);
+      return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/visualize') {
+    try {
+      const raw = await readBody(req);
+      const payload = JSON.parse(raw.toString('utf8') || '{}');
+      const urlInput = payload && typeof payload.url === 'string' ? payload.url.trim() : '';
+      if (!payload || (!payload.audioBase64 && !urlInput)) throw new Error('缺少 audioBase64（或传 url）');
+      const audio = urlInput ? (await fetchMedia(urlInput)).buffer : Buffer.from(payload.audioBase64, 'base64');
+      if (!audio.length) throw new Error('媒体数据为空');
+      if (audio.length > MAX_AUDIO) throw new Error('媒体文件过大（音频/视频上限 40MB）');
+      const filename = payload.filename || 'audio.bin';
+      const width = Math.min(2000, Math.max(320, Number(payload.width) || 1000));
+      const height = Math.min(1200, Math.max(200, Number(payload.height) || 500));
+      const types = normalizeVisualTypes(payload.types);
+      const images = {};
+      const errors = {};
+
+      const toPayload = (picture) => ({
+        mimeType: picture.mimeType,
+        imageBase64: picture.base64,
+        width: picture.width,
+        height: picture.height,
+        bytes: picture.bytes,
+      });
+
+      if (types.includes('spectrogram')) {
+        try {
+          images.spectrogram = toPayload(await renderSpectrogram(audio, filename, { width, height }));
+        } catch (err) {
+          errors.spectrogram = err && err.message ? err.message : String(err);
+        }
+      }
+      if (types.includes('pitch') || types.includes('pianoRoll')) {
+        try {
+          // 只跑轻量测量（不跑 ASR、分轨与乐器模型），音高轨迹和卷帘都从同一份 analysis 画
+          const { analysis } = await analyzeBuffer({
+            buffer: audio,
+            filename,
+            lrc: '',
+            asr: false,
+            instruments: false,
+            vocal: false,
+          });
+          if (types.includes('pitch')) images.pitch = toPayload(renderPitchTrack(analysis, { width, height }));
+          if (types.includes('pianoRoll')) images.pianoRoll = toPayload(renderPianoRoll(analysis, { width, height }));
+        } catch (err) {
+          const message = err && err.message ? err.message : String(err);
+          if (types.includes('pitch')) errors.pitch = message;
+          if (types.includes('pianoRoll')) errors.pianoRoll = message;
+        }
+      }
+
+      if (!Object.keys(images).length) {
+        throw new Error(Object.values(errors).join('；') || '所有图像生成失败');
+      }
+      const response = { ok: true, version: VERSION, images };
+      if (Object.keys(errors).length) response.errors = errors;
+      return send(res, 200, response);
+    } catch (err) {
+      console.error('[visualize]', err);
       return send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });
     }
   }

@@ -4,7 +4,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.7.5**
+> 当前版本：**0.8.0**
 
 `ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -32,7 +32,8 @@
 - **本机语音输入**：`voice-input/` 是独立的 Windows 热键语音输入工具（不绑定 Trae）——全局热键录音，结束后做 ASR 转写 + 语气分析 + 保存录音，按设置窗口勾选的内容（`[语音转写]` / `[语气分析]` / `[录音已保存：路径]`）插入当前窗口；支持自定义热键、麦克风、最长录音与是否自动粘贴
 - **格式支持**：WAV、SILK（QQ/微信语音）内置解码；MP3/OGG/FLAC/M4A/AMR 等音频和 MP4/MOV/MKV/WEBM 等视频容器通过 ffmpeg 解码（视频自动抽音轨）
 - **链接直听**：给一个 URL 就能听——直链自己下载，B站/YouTube/抖音等页面交给 yt-dlp 解析出音频再分析（`/analyze` 传 `url`，MCP 工具传 `url`；各 bot 适配器收到用户链接也会原样转发给服务端，只有平台附件由 bot 自己下载）
-- **MCP 工具注解与测试**：Trae（`trae-plugin/server/main.mjs`）与 DeepSeek Harness / WorkBuddy / 命令行智能体（`integrations/deepseek-harness/server.mjs`）的全部工具都带 `title` 与 `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）；分析、查询、比较类工具会按需在本机拉起分析服务、写日志/临时文件并访问 HTTP 服务，因此标 `readOnlyHint: false`、`openWorldHint: true`，只有纯检查类工具标为只读。根目录 `npm test` 会启动两个 stdio MCP server 校验 `tools/list` 里的注解，并跑噪声门控、音高轮廓与声音事件测试
+- **MCP 工具注解与测试**：Trae（`trae-plugin/server/main.mjs`）与 DeepSeek Harness / WorkBuddy / 命令行智能体（`integrations/deepseek-harness/server.mjs`）的全部工具都带 `title` 与 `annotations`（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）；分析、查询、比较类工具会按需在本机拉起分析服务、写日志/临时文件并访问 HTTP 服务，因此标 `readOnlyHint: false`、`openWorldHint: true`，只有纯检查类工具标为只读。根目录 `npm test` 会启动两个 stdio MCP server 校验 `tools/list` 里的注解，并跑噪声门控、音高轮廓、声音事件与可视化测试
+- **可视化图像（频谱图 / 音高轨迹 / 钢琴卷帘）**：`POST /visualize` 一次生成三张 1000×500 图——频谱图（ffmpeg `showspectrumpic`，JPEG）、音高轨迹（逐帧音高线 + 音名/秒刻度，PNG）、钢琴卷帘（按半音行画旋律音符块，左侧钢琴键盘，PNG）；`types` 可只选其中几张，`/spectrogram` 仍保留只取频谱图。MCP 的 `analyze_music` 传 `image: true` 会附带这三张图，`image_types` 可只取其中几张；音高轨迹与钢琴卷帘用纯 JS 画 PNG，不依赖 canvas 或额外 npm 包
 
 ## 仓库结构
 
@@ -49,7 +50,7 @@ ai-hear/
 ├─ voice-input/             # 独立的本机热键语音输入（设置窗口 + 宿主，不绑定 Trae）
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.7.5）
+├─ VERSION                  # 仓库版本（0.8.0）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -243,7 +244,7 @@ node setup.mjs
 - **真实曲目夹具**：`node scripts/compare-fixture.mjs --a <A> --b <B>` 走 `analyze-core` + `compare-core`，不经过 8787。默认断言质心绝对表示上存在一个 `decidable` 交接、时间落在 104 ± 10、方向 `b→a`、incoming 段 `censored: end`、且 `mean/mde ≥ 1.5`。断言的是结构量（时间、方向、截断、效应比），不是 `high/low` 标签或换手总数——分类留给消费方按用途选（严格用 high，看趋势用 decidable）。
 - **HTTP 端点**：`POST /compare`，body 为 `{ "a": { "audioBase64": "...", "filename": "a.mp3" }, "b": { ... } }`，返回 `{ ok, version, result }`。服务侧自己跑测量（不跑 ASR / 分轨）再比，所以非 MCP 的 bot 适配器可以直接调；MCP 的 `compare_tracks` 也是转发到这个端点，两边只有一套实现。`/analyze` 的 `full` 与 `compact` 现在都带 `windows` 逐窗时间线，响度构念不会再因为入口不同而降级。
 
-`analyze_music` 支持 `file_path`，也可以改传 `url`（直链或 B站/YouTube/抖音页面，服务端自己抓音频，页面需要 yt-dlp）；另有可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`（`auto` / `mix` / `original`）、`image`（默认 false）。`detail` 默认 `minimal`：只回文件时长、调性、BPM、音色标签、主乐器、人声概要、情感四维与标签（约 1 KB，几百 token）；`compact` 才带逐窗时间线、乐器时间线与频谱曲线，`full` 返回完整字段。传 `image: true` 会额外返回一张 1000×500 的频谱图（JPEG，约 200 KB），比逐窗 JSON 便宜得多；没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标；清唱会自动改用原音频并跳过乐器结论。
+`analyze_music` 支持 `file_path`，也可以改传 `url`（直链或 B站/YouTube/抖音页面，服务端自己抓音频，页面需要 yt-dlp）；另有可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`（`auto` / `mix` / `original`）、`image`（默认 false）、`image_types`（`spectrogram` / `pitch` / `pianoRoll`，默认全部三张）。`detail` 默认 `minimal`：只回文件时长、调性、BPM、音色标签、主乐器、人声概要、情感四维与标签（约 1 KB，几百 token）；`compact` 才带逐窗时间线、乐器时间线与频谱曲线，`full` 返回完整字段。传 `image: true` 会额外返回三张 1000×500 图：频谱图（JPEG）、音高轨迹（PNG）与钢琴卷帘（PNG），`image_types` 可只取其中几张；图像比逐窗 JSON 更省 token，也更直观。没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标；清唱会自动改用原音频并跳过乐器结论。
 
 `query_analysis` 按秒取细节：`file_path`、`start`、`end`（单次最多 120 秒）、可选 `asr` / `vocal`（首次分析时是否开启）、`sections`（`windows` / `instruments` / `curve` / `lyrics` / `emotion`）。同一文件首次调用会跑一次分析并在进程内缓存（按路径+大小+修改时间），后续查询不再重算，返回只包含该时间段的窗口、乐器段、曲线点和歌词句，通常几百字节。这样整首逐窗数据不必每次都进对话。
 
@@ -446,7 +447,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.7.5","ffmpeg":true}
+{"ok":true,"version":"0.8.0","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -487,7 +488,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.7.5","ffmpeg":true}
+{"ok":true,"version":"0.8.0","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -583,6 +584,29 @@ curl -s http://127.0.0.1:8787/analyze -H 'content-type: application/json' \
 | `QQ_MUSIC_HOST` | `https://c.y.qq.com` | QQ 音乐网页接口地址，可指向自建反代 |
 | `QQ_MUSIC_TIMEOUT_MS` | `5000` | QQ 音乐单次请求超时 |
 
+### `POST /visualize`（频谱图 / 音高轨迹 / 钢琴卷帘）
+
+请求体和 `/analyze` 同构，`audioBase64` 与 `url` 二选一：
+
+```json
+{
+  "audioBase64": "....",
+  "filename": "song.mp3",
+  "types": ["spectrogram", "pitch", "pianoRoll"],
+  "width": 1000,
+  "height": 500
+}
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `audioBase64` / `url` | 二选一 | 音频或视频，规则与 `/analyze` 一致（平台页面需要 yt-dlp） |
+| `filename` | 否 | 用于判断输入格式 |
+| `types` | 否 | 要生成的图，默认 `["spectrogram","pitch","pianoRoll"]`；兼容 `piano_roll` / `pianoroll` 写法 |
+| `width` / `height` | 否 | 默认 1000×500，范围 320–2000 × 200–1200 |
+
+响应 `{ ok, version, images: { spectrogram?, pitch?, pianoRoll? } }`，每张图带 `mimeType / imageBase64 / width / height / bytes`；部分图失败（例如没装 ffmpeg 时频谱图失败）仍返回其余图，并在 `errors` 里按类型给出原因；全部失败才返回 500。频谱图与 `/spectrogram` 一样走 ffmpeg 的 `showspectrumpic`（JPEG）；音高轨迹与钢琴卷帘由 `analyzeBuffer` 的轻量测量（不跑 ASR、分轨与乐器模型）在纯 JS 里画成 PNG。`/spectrogram` 仍保留，只取频谱图时可以用。
+
 ### `POST /prosody`（语气分析）
 
 给语音输入用的端点：ASR 只给“说了什么”，这里额外给“怎么说的”。请求体和 `/analyze` 同构，`audioBase64` 与 `url` 二选一。语音输入本身就是人声，这一路向 ASR 发 `speech: true`，跳过 Demucs 人声分离与 VAD——短录音经分轨/VAD 削弱后 Whisper 容易把中文听成英文套话（`/transcribe` 也接受 `speech: true` 或 `demucs: false`）：
@@ -599,7 +623,7 @@ curl -s http://127.0.0.1:8787/prosody -H 'content-type: application/json' \
 ```json
 {
   "ok": true,
-  "version": "0.7.5",
+  "version": "0.8.0",
   "text": "6.4 秒 · 20 字\n语速：整段 3.14 字/秒，发声段内 3.53 字/秒\n停顿：1 次，共 0.3 秒（占 5%），最长 0.3 秒；首尾空白 0.19/0.21 秒\n音高：中位 B2（122 Hz）· 音域 A2–G3（11 半音）· 波动 ±2.9 半音 · 轮廓上行 · 句尾 -0.5 半音\n音量：平均 -28 dB · 动态 24.1 dB · 趋势渐强\n重音：误（+2.5 半音 / -25.7 dB）、判（+2.3 半音 / -29.4 dB）…",
   "correctedText": null,
   "classicalCorrection": null,
@@ -943,19 +967,19 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.7.5**，见根目录 `VERSION`。
+当前仓库版本 **0.8.0**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.7.5
-- `integrations/server/package.json`：0.7.5
-- `integrations/asr`：0.7.5
-- Koishi / Discord / Telegram / WeChat 适配器：0.7.5
-- Mirai 插件描述：0.7.5
-- `integrations/deepseek-harness`：0.7.5
-- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.7.5
-- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.7.5
-- `integrations/workbuddy`：0.7.5
-- `trae-plugin`：0.7.5
-- `manifest.json` / `AGENTS.md`：0.7.5
+- `package.json`（分析内核）：0.8.0
+- `integrations/server/package.json`：0.8.0
+- `integrations/asr`：0.8.0
+- Koishi / Discord / Telegram / WeChat 适配器：0.8.0
+- Mirai 插件描述：0.8.0
+- `integrations/deepseek-harness`：0.8.0
+- `integrations/deepseek-harness/plugin`（插件壳 `@local/ai-hear-mcp`）：0.8.0
+- `integrations/deepseek-harness/speech`（语音 Provider `@local/ai-hear-speech`）：0.8.0
+- `integrations/workbuddy`：0.8.0
+- `trae-plugin`：0.8.0
+- `manifest.json` / `AGENTS.md`：0.8.0
 
 ## 已知限制
 

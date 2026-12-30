@@ -7,6 +7,7 @@
  *   - server/vocal-construct.mjs 从 integrations/server 复制（声部构念表）
  *   - server/prosody-core.mjs    从 integrations/server 复制（语气分析）
  *   - server/classical-correct.mjs 从 integrations/server 复制（可选古文纠错）
+ *   - server/visualize-core.mjs  从 integrations/server 复制（音高轨迹 / 钢琴卷帘图）
  *   - server/vendor/silk-wasm/   从 integrations/server/node_modules 复制
  *
  * 修改分析内核后重新运行：node trae-plugin/build.mjs
@@ -68,6 +69,12 @@ fs.copyFileSync(
 fs.copyFileSync(
   path.join(REPO_ROOT, 'integrations', 'server', 'classical-correct.mjs'),
   path.join(SERVER_DIR, 'classical-correct.mjs'),
+);
+
+// 可视化：音高轨迹 / 钢琴卷帘（频谱图仍由 analyze-core 的 renderSpectrogram 生成）
+fs.copyFileSync(
+  path.join(REPO_ROOT, 'integrations', 'server', 'visualize-core.mjs'),
+  path.join(SERVER_DIR, 'visualize-core.mjs'),
 );
 
 console.log('trae-plugin/server 已生成');

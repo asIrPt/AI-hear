@@ -4,7 +4,7 @@
  */
 import { analyzeMusic, analyzeProsody, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.7.5';
+const VERSION = '0.8.0';
 
 const TOOLS = [
   {
@@ -17,7 +17,7 @@ const TOOLS = [
       openWorldHint: true,
     },
     description:
-      '分析音频/视频的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时先查在线歌词库，再看视频简介里有没有贴歌词，最后才用本地 ASR 自动识别并配时间轴。支持 WAV、SILK、MP3、OGG、FLAC 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。传 file_path 分析本地文件，传 url 让插件自己抓（直链，或 B站/YouTube/抖音等页面，页面需要 yt-dlp）。可选 classical:true 对 ASR 识别出的文言文/古诗文做 LLM 纠错（需配置 LLM 环境变量，未配置时自动跳过）。返回的是测量数据，只用来帮你形成听感与判断：回复用户时只发感觉，不要发数据、数字或复述字段。',
+      '分析音频/视频的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时先查在线歌词库，再看视频简介里有没有贴歌词，最后才用本地 ASR 自动识别并配时间轴。支持 WAV、SILK、MP3、OGG、FLAC 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。传 file_path 分析本地文件，传 url 让插件自己抓（直链，或 B站/YouTube/抖音等页面，页面需要 yt-dlp）。可选 classical:true 对 ASR 识别出的文言文/古诗文做 LLM 纠错（需配置 LLM 环境变量，未配置时自动跳过）。可选 image:true 额外返回频谱图、音高轨迹、钢琴卷帘三张图（可用 image_types 只选其中几张）。返回的是测量数据，只用来帮你形成听感与判断：回复用户时只发感觉，不要发数据、数字或复述字段。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -67,6 +67,16 @@ const TOOLS = [
           type: 'boolean',
           description:
             '可选，是否对 ASR 识别出的文言文/古诗文做 LLM 纠错（默认 false；需要配置 AI_HEAR_LLM_URL / AI_HEAR_LLM_API_KEY / AI_HEAR_LLM_MODEL，或 DEEPSEEK_API_KEY / OPENAI_API_KEY；未配置时自动跳过）',
+        },
+        image: {
+          type: 'boolean',
+          description:
+            '可选，是否额外返回三张 1000×500 图：频谱图（JPEG）、音高轨迹（PNG）、钢琴卷帘（PNG），默认 false',
+        },
+        image_types: {
+          type: 'array',
+          items: { type: 'string', enum: ['spectrogram', 'pitch', 'pianoRoll'] },
+          description: '可选，配合 image:true 指定只返回哪几张图，默认全部三张',
         },
       },
       required: [],
@@ -189,8 +199,30 @@ async function callTool(name, args) {
         args && args.vocal_source,
         args && args.url,
         args && args.classical,
+        args && args.image,
+        args && args.image_types,
       );
-      return textResult(`${data.text}\n\n${JSON.stringify(data.result)}`);
+      const content = [{ type: 'text', text: `${data.text}\n\n${JSON.stringify(data.result)}` }];
+      if (Array.isArray(data.images) && data.images.length) {
+        content.push({
+          type: 'text',
+          text: `附图（按顺序）：${data.images.map((item) => item.label).join('、')}`,
+        });
+        for (const item of data.images) {
+          content.push({
+            type: 'image',
+            data: item.base64,
+            mimeType: item.mimeType || 'image/png',
+          });
+        }
+      }
+      if (data.imageErrors) {
+        const labels = { spectrogram: '频谱图', pitch: '音高轨迹', pianoRoll: '钢琴卷帘' };
+        for (const [kind, message] of Object.entries(data.imageErrors)) {
+          content.push({ type: 'text', text: `${labels[kind] || kind}生成失败：${message}` });
+        }
+      }
+      return { content };
     } catch (err) {
       return errorResult(`分析失败：${err && err.message ? err.message : err}`);
     }
