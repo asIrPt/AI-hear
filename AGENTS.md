@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.8.2**
+当前版本：**0.8.3**
 
 ## 0. 先决条件
 
@@ -220,20 +220,20 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.8.2","ffmpeg":true}
+{"ok":true,"version":"0.8.3","ffmpeg":true}
 ```
 
 ### HTTP 接口（不走 MCP 时）
 
 - `POST /analyze`：分析单个文件，`detail` 为 `full` / `compact` / `minimal`；`full` 与 `compact` 都带 `windows` 逐窗时间线。也可以不传 `audioBase64` 改传 `url`（直链或平台页面，页面需 yt-dlp），由服务端抓取后分析，响应多一个 `source` 说明走的是 `direct` 还是 `yt-dlp`，以及有没有拿到视频简介。歌词取用顺序：`lrc` 参数 → **视频人工字幕轨**（`yt-dlp --write-subs`，只取人工字幕，不算平台自动字幕；`lyrics.source = "subtitles"`）→ 在线歌词库（LRCLIB → 网易云 → QQ 音乐，`source = "lrclib"` / `"netease"` / `"qq"`）→ **视频简介里贴的歌词**（文字取自简介，时间轴由 ASR 配，`source = "description"`）→ ASR 全文识别。在线库匹配是硬性的：歌名归一化相等或互为包含、时长差 ≤ 5 秒，歌手只在调用方明确给出时才算硬条件（对不上就换源，猜测出来的歌手只用于优选），否则静默回落（宁可 ASR 也不错配）；QQ 音乐源例外，歌手对不上但歌名+时长匹配时允许兜底（QQ 上独立音乐/搬运歌曲的歌手名常与视频作者不一致）。平台标题会先清洗（取《》内文本、去【】与"官方 MV/高音质/4K Hi-Res"尾巴、按 `歌名_歌手` 拆分、丢弃超长候选），视频投稿人不当歌手。`LYRICS_PROVIDERS` 控制源顺序（默认 `lrclib,netease,qq`），`NETEASE_HOST` / `QQ_MUSIC_HOST` 可指向自建反代，`QQ_MUSIC_TIMEOUT_MS` 调 QQ 超时。噪声门控：频谱平坦度高 + 有声帧占比低 + 调性置信度低（或无音高/无谐波且调性置信度低）时，结果带 `noise.detected=true`（`label: "非音乐/噪声"`，`metrics` 记录平坦度/有声帧/调性置信度/谐波比）；摘要只输出类型、音色与频谱走势，不再硬算调性/速度/旋律/和声/乐器/情感，并短路在线歌词查询与 ASR（`lyricsLookup.skipped="noise"`，避免 Whisper 在噪声上编词）；调用方显式传入的 `lrc` 保留、不被噪声门控清空；已知边界：极窄带/紫噪声或带明显音调峰的合成噪声可能不触发门控。环境声/声音事件：AST 的非乐器标签归为中文事件（电钻/脚步/狗叫/车流/鸟叫/猫叫/雨声/雷声/风声/水声/警报/掌声/咳嗽/键盘/风扇/钟声/敲击/虫鸣/动物），写入 `instruments.events`、`instrumentTimeline[].events`，摘要输出「声音事件」「声音事件时间线」（噪声门控命中时也保留）；只有组内最佳标签进入原始 top2 才采用，避免白噪声被 Waterfall 误标成水声，阈值 `SOUND_EVENT_MIN_SCORE` 默认 0.05。硬字幕（烧在画面里的字）不做 OCR。
 - 传 `url` 时先看返回的 `content-type`：`text/html` 一律当页面交给 yt-dlp（哪怕 URL 以 `.mp3` 结尾，登录页/失效页就长这样）。SSRF 校验覆盖字面主机名、DNS 解析结果和每一次跳转（跳转自己跟，不用 fetch 自动跟随），要抓本机/内网必须显式设 `AI_HEAR_ALLOW_PRIVATE_URL=1`。
-- `POST /visualize`：一次返回频谱图 / 音高轨迹 / 钢琴卷帘三张图，`types` 可选 `spectrogram` / `pitch` / `pianoRoll`（默认全选），`width` / `height` 默认 1000×500；频谱图走 ffmpeg（JPEG，`legend=1` 带时间秒刻度、对数频率 Hz 刻度与 dB 色标，内部已扣除约 260×128 的边栏并回读实际输出尺寸；老版本 ffmpeg 不支持 `fscale` 时依次回退「legend=1 无 fscale」「legend=0 无 fscale」，不会因刻度失败），音高轨迹与钢琴卷帘由轻量 `analyzeBuffer`（不跑 ASR/分轨/乐器模型）算出的 analysis 用纯 JS 画 PNG。音高轨迹先做 3 点中值去毛刺与低清晰度八度误判折回、2%–98% 分位显示音域；卷帘去掉碎片音并合并相邻同音。两张图追踪的是**主导基频**而非复调转谱：复调判定需同时满足音符密集或存在持续伴奏和弦（`chords` 中 ≥0.25 秒的和弦 ≥2 个或和弦速率 ≥0.35/s），单人语音不会仅因音高起伏被标成复调；偏复调时图右上角标 `APPROX: POLYPHONIC`，低置信标 `LOW CONFIDENCE`，响应带 `pitchQuality`（`level`/`polyphonic`/`reasons`/`metrics`，含 `chordRate`）；MCP 附图说明也提醒仅供参考。部分失败仍返回其余图并在 `errors` 里给出原因。只取频谱图仍可走 `POST /spectrogram`。
+- `POST /visualize`：一次返回频谱图 / 音高轨迹 / 钢琴卷帘三张图，`types` 可选 `spectrogram` / `pitch` / `pianoRoll`（默认全选），`width` / `height` 默认 1000×500；频谱图走 ffmpeg（JPEG，`legend=1` 带时间秒刻度、对数频率 Hz 刻度与 dB 色标，内部已扣除约 260×128 的边栏，因 legend 边栏宽度会随刻度文字位数浮动，滤镜链末尾再 `scale` 固定到请求尺寸并回读实际输出尺寸；老版本 ffmpeg 不支持 `fscale` 时依次回退「legend=1 无 fscale」「legend=0 无 fscale」，不会因刻度失败），音高轨迹与钢琴卷帘由轻量 `analyzeBuffer`（不跑 ASR/分轨/乐器模型）算出的 analysis 用纯 JS 画 PNG。音高轨迹先做 3 点中值去毛刺与低清晰度八度误判折回、2%–98% 分位显示音域；卷帘去掉碎片音并合并相邻同音。两张图追踪的是**主导基频**而非复调转谱：复调判定需同时满足音符密集或存在持续伴奏和弦（`chords` 中 ≥0.25 秒的和弦 ≥2 个或和弦速率 ≥0.35/s），单人语音不会仅因音高起伏被标成复调；偏复调时图右上角标 `APPROX: POLYPHONIC`，低置信标 `LOW CONFIDENCE`，响应带 `pitchQuality`（`level`/`polyphonic`/`reasons`/`metrics`，含 `chordRate`）；MCP 附图说明也提醒仅供参考。部分失败仍返回其余图并在 `errors` 里给出原因。只取频谱图仍可走 `POST /spectrogram`。
 - `POST /compare`：只比测量量，不跑 ASR / 分轨，不产出情感或标签。
 ```json
 {"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}
 ```
 
-返回 `{ "ok": true, "version": "0.8.2", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+返回 `{ "ok": true, "version": "0.8.3", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
 
 - **音色记忆（声纹比对）**：`GET /voice-memory` 列出记忆；`POST /voice-memory/remember`（`name`、`note?`、`audioBase64|url`、`filename?`、`source?`）记住一个人的音色；`POST /voice-memory/compare`（`audioBase64|url`、`name?`、`threshold?`）与记忆比对；`POST /voice-memory/compare-pair`（`a`、`b`）直接比两段；`POST /voice-memory/forget`（`name`）删除。声纹由 ASR 服务 `POST /speaker/embedding` 用 ECAPA（默认 `speechbrain/spkrec-ecapa-voxceleb`，`SPEAKER=0` 关闭；`requirements-whisper.txt` 已包含 `speechbrain` 与 `torchaudio`；Vosk 轻量安装 `requirements.txt` 仍只有 vosk，声纹默认关闭、接口返回 503 和安装提示，除非 venv 已装 speechbrain 或显式 `SPEAKER=1`；`HF_ENDPOINT` 在 `asr_server.py` 顶部、任何 `huggingface_hub` 导入前默认设为 `https://hf-mirror.com`，显式配置优先）提取，看的是说话人音色而不是音高；有伴奏时 `source: "auto"`（默认）先 Demucs 分离人声，人声轨能量占比 <1% 直接报未检测到明显人声，清唱/干声可用 `source: "original"`；`DEMUCS=0` 时 `source:"vocals"` 直接报错，`auto` 退回原音频并在 `query.warning` 里提示。按帧 RMS 去首尾静音，有效人声不足 1 秒（`SPEAKER_MIN_ACTIVE_SEC`）拒绝。主服务算余弦相似度，默认阈值 `SPEAKER_MATCH_THRESHOLD=0.50`（自标样本：同人长片段 0.62–0.91，异人 0.06–0.34；3–8 秒短语音同人只有 0.15–0.42，会偏低）；≥ 阈值输出「像同一个人」，低于阈值但任一方有效人声不足 10 秒（`SPEAKER_RELIABLE_SEC`）或分数在阈值下方 0.1 内（`SPEAKER_UNCERTAIN_MARGIN`）输出「拿不准」（`uncertain:true`），其余才「不太像同一个人」，不确认身份；比较前校验声纹模型名，不一致的旧档案跳过并在 `skippedProfiles` 列出，全部不一致或 `compare-pair` 两段模型不一致直接报错。记忆文件在 `.ai-hear/voice-memory.json`（`VOICE_MEMORY_FILE` 可改），`SPEAKER_URL`（默认 `http://127.0.0.1:8790/speaker/embedding`）、`SPEAKER_TIMEOUT_MS`、`SPEAKER_MAX_SEC` 可调。
 
@@ -335,7 +335,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.8.2",
+  "version": "0.8.3",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -362,7 +362,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.8.2`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.8.3`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
 
 推进规则：新增构念 / 新层走 minor，修 bug 与补端点走 patch；**发布前不允许留已知降级构念**（某条构念在真实入口上永远不可比，等同没实现）。服务重启后 `/health` 的版本要与记录里的 `analyzedBy` 一致；`impl` 只代表关系层，不代表测量侧。
 

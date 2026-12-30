@@ -51,7 +51,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.8.2 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.8.3 (+https://github.com/asIrPt/ai-hear)';
 /**
  * 歌词源顺序。每个源都可以单独关掉——这类接口随时会加登录或改签名，
  * 坏一个不该拖垮整条取词链。默认 LRCLIB（无鉴权、结构稳定）+ 网易云 + QQ 音乐（中文覆盖好）。
@@ -2355,9 +2355,12 @@ export async function renderSpectrogram(
     for (const attempt of attempts) {
       const plotWidth = attempt.legend ? Math.max(160, width - legendWidth) : width;
       const plotHeight = attempt.legend ? Math.max(120, height - legendHeight) : height;
+      // legend 边栏宽度会随刻度文字长度（时长/频率位数）浮动几到二十几像素，
+      // 末尾再 scale 一次固定到请求尺寸，保证文档承诺的 1000×500 是真实像素尺寸。
       const filter =
         `showspectrumpic=s=${plotWidth}x${plotHeight}:legend=${attempt.legend ? 1 : 0}` +
-        `:color=intensity:scale=log${attempt.fscale ? ':fscale=log' : ''}`;
+        `:color=intensity:scale=log${attempt.fscale ? ':fscale=log' : ''}` +
+        `,scale=${width}:${height}`;
       const args = ['-v', 'error', '-y', '-i', inputPath, '-lavfi', filter, '-frames:v', '1'];
       if (outputExt === 'jpg') args.push('-c:v', 'mjpeg', '-q:v', String(quality));
       args.push(outputPath);
