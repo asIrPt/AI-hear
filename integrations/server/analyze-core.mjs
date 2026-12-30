@@ -51,7 +51,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.8.1 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.8.2 (+https://github.com/asIrPt/ai-hear)';
 /**
  * 歌词源顺序。每个源都可以单独关掉——这类接口随时会加登录或改签名，
  * 坏一个不该拖垮整条取词链。默认 LRCLIB（无鉴权、结构稳定）+ 网易云 + QQ 音乐（中文覆盖好）。
@@ -2338,37 +2338,55 @@ export async function renderSpectrogram(
   // showspectrumpic 的 legend 会在请求尺寸外再固定加约 260×128 的刻度/色标区域
   const legendWidth = 260;
   const legendHeight = 128;
-  const plotWidth = legend ? Math.max(160, width - legendWidth) : width;
-  const plotHeight = legend ? Math.max(120, height - legendHeight) : height;
-  const filter = `showspectrumpic=s=${plotWidth}x${plotHeight}:legend=${legend ? 1 : 0}:color=intensity:scale=log:fscale=log`;
+  // 老版本 ffmpeg（如 2018 年的 N-92722）不认识 fscale；逐个尝试，失败时退回旧参数
+  const attempts = legend
+    ? [
+        { legend: true, fscale: true },
+        { legend: true, fscale: false },
+        { legend: false, fscale: false },
+      ]
+    : [
+        { legend: false, fscale: true },
+        { legend: false, fscale: false },
+      ];
   await writeFile(inputPath, buffer);
+  let lastError = null;
   try {
-    const args = [
-      '-v',
-      'error',
-      '-y',
-      '-i',
-      inputPath,
-      '-lavfi',
-      filter,
-      '-frames:v',
-      '1',
-    ];
-    if (outputExt === 'jpg') args.push('-c:v', 'mjpeg', '-q:v', String(quality));
-    args.push(outputPath);
-    await execFileAsync(ffmpegPath, args, { timeout: 120000, maxBuffer: 8 * 1024 * 1024 });
-    const image = await readFile(outputPath);
-    const size = readImageSize(image, outputExt, plotWidth + (legend ? legendWidth : 0), plotHeight + (legend ? legendHeight : 0));
-    return {
-      width: size.width,
-      height: size.height,
-      mimeType: outputExt === 'jpg' ? 'image/jpeg' : 'image/png',
-      base64: image.toString('base64'),
-      bytes: image.length,
-    };
-  } catch (err) {
-    if (err && err.code === 'ENOENT') throw new Error('生成频谱图需要 ffmpeg，请先安装或设置 FFMPEG_PATH');
-    throw err;
+    for (const attempt of attempts) {
+      const plotWidth = attempt.legend ? Math.max(160, width - legendWidth) : width;
+      const plotHeight = attempt.legend ? Math.max(120, height - legendHeight) : height;
+      const filter =
+        `showspectrumpic=s=${plotWidth}x${plotHeight}:legend=${attempt.legend ? 1 : 0}` +
+        `:color=intensity:scale=log${attempt.fscale ? ':fscale=log' : ''}`;
+      const args = ['-v', 'error', '-y', '-i', inputPath, '-lavfi', filter, '-frames:v', '1'];
+      if (outputExt === 'jpg') args.push('-c:v', 'mjpeg', '-q:v', String(quality));
+      args.push(outputPath);
+      try {
+        await execFileAsync(ffmpegPath, args, { timeout: 120000, maxBuffer: 8 * 1024 * 1024 });
+      } catch (err) {
+        if (err && err.code === 'ENOENT') {
+          throw new Error('生成频谱图需要 ffmpeg，请先安装或设置 FFMPEG_PATH');
+        }
+        lastError = err;
+        await unlink(outputPath).catch(() => {});
+        continue;
+      }
+      const image = await readFile(outputPath);
+      const size = readImageSize(
+        image,
+        outputExt,
+        plotWidth + (attempt.legend ? legendWidth : 0),
+        plotHeight + (attempt.legend ? legendHeight : 0),
+      );
+      return {
+        width: size.width,
+        height: size.height,
+        mimeType: outputExt === 'jpg' ? 'image/jpeg' : 'image/png',
+        base64: image.toString('base64'),
+        bytes: image.length,
+      };
+    }
+    throw lastError || new Error('频谱图生成失败');
   } finally {
     await unlink(inputPath).catch(() => {});
     await unlink(outputPath).catch(() => {});

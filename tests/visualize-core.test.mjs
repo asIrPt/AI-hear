@@ -139,4 +139,23 @@ test('音高可靠度：单帧八度毛刺被中值滤掉，复调碎片化混�
   assert.equal(messy.level, 'low');
   assert.equal(messy.polyphonic, true);
   assert.ok(messy.reasons.length >= 2);
+
+  // 单人语音：音高会上下滑/碎音，但没有伴奏和弦、音符也不密集，不能判成复调混音
+  const speechPoints = [];
+  for (let i = 0; i < 80; i++) {
+    speechPoints.push({ time: i * 0.05, midi: i % 2 ? 62 : 69, voiced: true, clarity: 0.65 });
+  }
+  const speech = assessPitchQuality({
+    duration: 4,
+    pitch: { timeline: speechPoints, voicedRatio: 0.4 },
+    melody: {
+      notes: Array.from({ length: 9 }, (_, i) => ({
+        start: i * 0.4,
+        end: i * 0.4 + 0.16,
+        midi: i % 2 ? 62 : 69,
+        duration: 0.16,
+      })),
+    },
+  });
+  assert.equal(speech.polyphonic, false);
 });

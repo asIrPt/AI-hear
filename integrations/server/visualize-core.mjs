@@ -417,10 +417,18 @@ export function assessPitchQuality(analysis) {
     reasons.push('音符碎片化');
   }
   const level = risks >= 2 ? 'low' : risks === 1 ? 'medium' : 'high';
-  const polyphonic =
-    jumpRate > 0.1 ||
-    noteDensity > 4 ||
-    (meanClarity != null && meanClarity < 0.7 && voicedRatio != null && voicedRatio < 0.6);
+  // 复调判断不能只看音高抖动：单人语音/清唱也会有滑音与碎音。
+  // 要么音符明显密集（混音里主导基频被多个声部轮流抢占），要么检测到持续的伴奏和弦。
+  const chords =
+    analysis && analysis.harmony && Array.isArray(analysis.harmony.chords)
+      ? analysis.harmony.chords.filter(
+          (chord) => chord && Number.isFinite(chord.start) && Number.isFinite(chord.end),
+        )
+      : [];
+  const sustainedChords = chords.filter((chord) => chord.end - chord.start >= 0.25).length;
+  const chordRate = duration > 0 ? chords.length / duration : 0;
+  const densePitch = noteDensity > 4 || (noteDensity > 2.5 && jumpRate > 0.16 && meanClarity != null && meanClarity < 0.72);
+  const polyphonic = densePitch || sustainedChords >= 2 || chordRate >= 0.35;
   const round = (value) => (value == null ? null : Math.round(value * 1000) / 1000);
   return {
     level,
@@ -432,6 +440,7 @@ export function assessPitchQuality(analysis) {
       jumpRate: round(jumpRate),
       noteDensity: round(noteDensity),
       avgNoteDuration: round(avgNoteDuration),
+      chordRate: round(chordRate),
     },
     note: '音高轨迹与钢琴卷帘追踪主导基频，复调/大编制混音下仅供参考，不是逐音转谱',
   };
@@ -440,15 +449,15 @@ export function assessPitchQuality(analysis) {
 function pitchApproxStatus(quality) {
   if (quality.level === 'low') {
     return {
-      text: quality.polyphonic ? 'APPROX - POLYPHONIC MIX' : 'APPROX - LOW CONFIDENCE',
+      text: quality.polyphonic ? 'LOW CONF: POLYPHONIC' : 'LOW CONFIDENCE',
       color: [251, 191, 36],
     };
   }
-  if (quality.level === 'medium' || quality.polyphonic) {
-    return {
-      text: quality.polyphonic ? 'APPROX - POLYPHONIC MIX' : 'APPROX - DOMINANT F0',
-      color: [251, 191, 36],
-    };
+  if (quality.polyphonic) {
+    return { text: 'APPROX: POLYPHONIC', color: [251, 191, 36] };
+  }
+  if (quality.level === 'medium') {
+    return { text: 'APPROX', color: [251, 191, 36] };
   }
   return null;
 }
@@ -758,7 +767,7 @@ export function renderPianoRoll(analysis, { width, height } = {}) {
   canvas.vLine(plotLeft, plotTop, plotBottom, [71, 85, 105], 0.9);
   canvas.vLine(plotRight, plotTop, plotBottom, [71, 85, 105], 0.9);
   drawTitle(canvas, 'PIANO ROLL', pitchApproxStatus(quality) || {
-    text: 'MELODY ESTIMATE',
+    text: 'MELODY EST',
     color: [100, 116, 139],
   });
   return canvas.toPng();
