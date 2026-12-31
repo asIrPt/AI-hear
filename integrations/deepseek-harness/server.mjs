@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.11.2';
+const VERSION = '0.11.3';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -541,7 +541,7 @@ server.registerTool(
       vocal_source: z
         .enum(['auto', 'mix', 'original'])
         .optional()
-        .describe('人声来源：auto（清唱自动用原音频，默认）/ mix（强制 Demucs 分离）/ original（直接用原音频）'),
+        .describe('人声来源：auto（默认，Demucs 分离人声轨）/ mix（强制 Demucs 分离）/ original（直接用原音频）'),
       title: z.string().optional().describe('可选，歌名；用于在线歌词库匹配，不填则从文件名解析'),
       artist: z.string().optional().describe('可选，歌手；用于在线歌词库匹配，不填则从文件名解析'),
       detail: z

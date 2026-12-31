@@ -240,8 +240,8 @@ async function runExternalBenchmark(manifestPath, { asrUrl, suites = null }) {
         const instruments = analysis.instruments || {};
         const source = instruments.source || 'unknown';
         sourceBreakdown[source] = (sourceBreakdown[source] || 0) + 1;
-        // 只有 AST/Demucs 生产结论（ast / 清唱 vocal）才算数；启发式回退明确剔除
-        if (source !== 'ast' && source !== 'vocal') {
+        // 只有 AST/Demucs 生产结论（ast）才算数；启发式回退明确剔除
+        if (source !== 'ast') {
           skippedHeuristic.push({ id: item.id, source });
           continue;
         }

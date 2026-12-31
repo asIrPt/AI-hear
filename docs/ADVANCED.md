@@ -8,7 +8,7 @@
 - **调性**：12 音级色谱 + Krumhansl-Schmuckler 轮廓，输出大小调、置信度与候选；色度用 8192 点长窗计算（44.1 kHz 下 4096 点只有 10.8 Hz/bin，低音区的小三度 B 与大三度 A# 差不到一个 bin，会把和弦系统性判成大三、调性系统性判成大调）。调式还会与和弦层互校：主和弦的三音过半落在另一端时以和弦为准改判，并在结果里标 `modeAdjusted`
 - **音色**：频谱质心、滚降、平坦度、带宽、频谱通量、过零率、谐波能量比、奇偶谐波比
 - **乐器推测**：结合频谱分布、谐波结构、起音瞬态与持续音特征，推测钢琴、吉他、弦乐、贝斯、管乐、合成器、鼓/打击乐等主要乐器及候选；ASR 服务可用时改用 AudioSet AST 模型按 10 秒逐段识别，输出“0:10–0:20 笛子/长笛”这样的乐器时间线，避免整曲平均把中段乐器冲淡。分轨默认用 `htdemucs_6s` 额外拆出吉他/钢琴两轨，减少“吉他听成钢琴”；分轨不可用时会退回整曲分类，此时 `instrumentTimelineSource=ast-whole`，摘要里会写「整曲分类：分轨不可用」
-- **人声分析**：`vocal: true` 时用 Demucs 分离人声轨，单独分析性别、音域、平均音高、颤音、气声比例与演唱情感，并按 10 秒窗给出**音区时间线**（低音区 / 中音区 / 高音区 / 双音区交替）。性别是整条轨的属性，只判一次：看音区 5% 分位（稳定唱到的最低音）落在哪——< 150 Hz（≈D3，男高音常用最低音 C3 上方一个半音）判男声，> 195 Hz（≈G3，女低音常用最低音 E3 上方约三个半音）判女声，中间的 150–195 Hz 是两性重叠区，一律输出“中性/未定”；双音区交替覆盖过半窗口时同样未定（此时下限只反映较低的那个声部）。音区边界用音名锚点 A3 = 220 Hz、A4 = 440 Hz，不随曲目移动。“双音区交替”只说明这里有两个高度在来回切换，不声称两个人在唱——单靠基频分不出对唱与旋律在两个和弦音之间往返。分位点、阈值、音区边界都登记在 `integrations/server/vocal-construct.mjs` 的构念表里，`rev` 随结果输出，改数字必须升 rev。若音高稳定段（±50 音分内保持 ≥0.3 秒）占比不到一半，判为**说唱/念白**：此时音高轨迹由辅音和鼓点串音主导，音区时间线与声部结论都不输出，只报 `style: "说唱/念白"` 和原因。分离出的人声轨若被 AST 判成弦乐/管乐/钢琴等持续音乐器，会输出“未检测到明显人声（人声轨更像弦乐）”并附 `likelyInstrument`；清唱会跳过乐器结论直接用原音频分析，`vocal_source=mix|original` 可强制来源。结论带 `genderEvidence`（下限音名与 Hz、分位点、阈值、双音区占比、`voicedShare`、判据版本 `profileRev`）。判断“这条轨到底有没有人声”用的是 `voicedShare`：**分母只数发声帧**（过静音阈值的帧才参与音高检测），不是全曲帧数——用全曲帧数等于拿“素材里有多少停顿”去否证人声，3 秒语音、前奏很长的歌都会被误判成没有人声（`rev2` 修的就是这个）。纯音乐会直接判成“未检测到明显人声”
+- **人声分析**：`vocal: true` 时用 Demucs 分离人声轨，单独分析性别、音域、平均音高、颤音、气声比例与演唱情感，并按 10 秒窗给出**音区时间线**（低音区 / 中音区 / 高音区 / 双音区交替）。性别是整条轨的属性，只判一次：看音区 5% 分位（稳定唱到的最低音）落在哪——< 150 Hz（≈D3，男高音常用最低音 C3 上方一个半音）判男声，> 195 Hz（≈G3，女低音常用最低音 E3 上方约三个半音）判女声，中间的 150–195 Hz 是两性重叠区，一律输出“中性/未定”；双音区交替覆盖过半窗口时同样未定（此时下限只反映较低的那个声部）。音区边界用音名锚点 A3 = 220 Hz、A4 = 440 Hz，不随曲目移动。“双音区交替”只说明这里有两个高度在来回切换，不声称两个人在唱——单靠基频分不出对唱与旋律在两个和弦音之间往返。分位点、阈值、音区边界都登记在 `integrations/server/vocal-construct.mjs` 的构念表里，`rev` 随结果输出，改数字必须升 rev。若音高稳定段（±50 音分内保持 ≥0.3 秒）占比不到一半，判为**说唱/念白**：此时音高轨迹由辅音和鼓点串音主导，音区时间线与声部结论都不输出，只报 `style: "说唱/念白"` 和原因。分离出的人声轨若被 AST 判成弦乐/管乐/钢琴等持续音乐器，会输出“未检测到明显人声（人声轨更像弦乐）”并附 `likelyInstrument`；乐器识别不再按分轨能量占比改判清唱，分类器给出的主类、候选、置信度与 `lowConfidence` 标记原样保留；人声分析只有 `vocal_source=original` 才直接用原音频，其余（auto / mix）走 Demucs 分离。结论带 `genderEvidence`（下限音名与 Hz、分位点、阈值、双音区占比、`voicedShare`、判据版本 `profileRev`）。判断“这条轨到底有没有人声”用的是 `voicedShare`：**分母只数发声帧**（过静音阈值的帧才参与音高检测），不是全曲帧数——用全曲帧数等于拿“素材里有多少停顿”去否证人声，3 秒语音、前奏很长的歌都会被误判成没有人声（`rev2` 修的就是这个）。纯音乐会直接判成“未检测到明显人声”
 - **音色记忆（声纹比对）**：用 ECAPA 说话人嵌入（默认 `speechbrain/spkrec-ecapa-voxceleb`）记住/比较一个人的音色，看的是说话人声纹而不是音高；有伴奏时默认先 Demucs 分离人声轨再提嵌入，纯清唱/干声可用 `source: "original"` 跳过分离。`POST /voice-memory/remember` 记住，`POST /voice-memory/compare` 与记忆比对，`POST /voice-memory/compare-pair` 直接比两段；结果只给「像同一个人 / 拿不准 / 不太像同一个人」与余弦相似度，不确认身份。默认阈值 `0.50`（`SPEAKER_MATCH_THRESHOLD`），按自标样本调：同人长片段约 0.62–0.91，异人约 0.06–0.34；短录音（几秒）或分数接近阈值时会标「拿不准」
 - **频谱走势**：按时间窗计算频谱质心与高频能量曲线，输出趋势、波动、峰值位置和归一化签名；签名按各自均值归一化，适合区分平均值相同但走势不同的变奏
 - **旋律走向**：音高轮廓、级进/跳进比例、音程分布、音符密度
@@ -242,7 +242,7 @@ node setup.mjs
 - **真实曲目夹具**：`node scripts/compare-fixture.mjs --a <A> --b <B>` 走 `analyze-core` + `compare-core`，不经过 8787。默认断言质心绝对表示上存在一个 `decidable` 交接、时间落在 104 ± 10、方向 `b→a`、incoming 段 `censored: end`、且 `mean/mde ≥ 1.5`。断言的是结构量（时间、方向、截断、效应比），不是 `high/low` 标签或换手总数——分类留给消费方按用途选（严格用 high，看趋势用 decidable）。
 - **HTTP 端点**：`POST /compare`，body 为 `{ "a": { "audioBase64": "...", "filename": "a.mp3" }, "b": { ... } }`，返回 `{ ok, version, result }`。服务侧自己跑测量（不跑 ASR / 分轨）再比，所以非 MCP 的 bot 适配器可以直接调；MCP 的 `compare_tracks` 也是转发到这个端点，两边只有一套实现。`/analyze` 的 `full` 与 `compact` 现在都带 `windows` 逐窗时间线，响度构念不会再因为入口不同而降级。
 
-`analyze_music` 支持 `file_path`，也可以改传 `url`（直链或 B站/YouTube/抖音页面，服务端自己抓音频，页面需要 yt-dlp）；另有可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`（`auto` / `mix` / `original`）、`image`（默认 false）、`image_types`（`spectrogram` / `pitch` / `pianoRoll`，默认全部三张）。`detail` 默认 `minimal`：只回文件时长、调性、BPM、音色标签、主乐器、人声概要、情感四维与标签（约 1 KB，几百 token）；`compact` 才带逐窗时间线、乐器时间线与频谱曲线，`full` 返回完整字段。传 `image: true` 会额外返回三张 1000×500 图：频谱图（JPEG）、音高轨迹（PNG）与钢琴卷帘（PNG），`image_types` 可只取其中几张；图像比逐窗 JSON 更省 token，也更直观。没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标；清唱会自动改用原音频并跳过乐器结论。
+`analyze_music` 支持 `file_path`，也可以改传 `url`（直链或 B站/YouTube/抖音页面，服务端自己抓音频，页面需要 yt-dlp）；另有可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`（`auto` / `mix` / `original`）、`image`（默认 false）、`image_types`（`spectrogram` / `pitch` / `pianoRoll`，默认全部三张）。`detail` 默认 `minimal`：只回文件时长、调性、BPM、音色标签、主乐器、人声概要、情感四维与标签（约 1 KB，几百 token）；`compact` 才带逐窗时间线、乐器时间线与频谱曲线，`full` 返回完整字段。传 `image: true` 会额外返回三张 1000×500 图：频谱图（JPEG）、音高轨迹（PNG）与钢琴卷帘（PNG），`image_types` 可只取其中几张；图像比逐窗 JSON 更省 token，也更直观。没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标；默认（auto / mix）走 Demucs 分离，只有 `vocal_source: "original"` 才直接用原音频。
 
 `query_analysis` 按秒取细节：`file_path`、`start`、`end`（单次最多 120 秒）、可选 `asr` / `vocal`（首次分析时是否开启）、`sections`（`windows` / `instruments` / `curve` / `lyrics` / `emotion`）。同一文件首次调用会跑一次分析并在进程内缓存（按路径+大小+修改时间），后续查询不再重算，返回只包含该时间段的窗口、乐器段、曲线点和歌词句，通常几百字节。这样整首逐窗数据不必每次都进对话。
 
@@ -518,7 +518,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 | `asr` | 否 | `true` 时在没有 LRC 的情况下使用 ASR |
 | `detail` | 否 | `compact` 返回省 token 的精简结果，`full` 返回完整字段 |
 | `vocal` | 否 | `true` 时分离人声并输出 `vocal` 演唱指标，默认关闭（需要 ASR 服务） |
-| `vocalSource` | 否 | `auto`（默认，清唱用原音频）/ `mix`（强制 Demucs 分离）/ `original`（直接用原音频） |
+| `vocalSource` | 否 | `auto`（默认，走 Demucs 分离人声轨）/ `mix`（强制 Demucs 分离）/ `original`（直接用原音频，清唱/干声可跳过分离） |
 | `classical` | 否 | `true` 时对 ASR 识别出的文言文/古诗文做可选的 LLM 纠错（也接受 `classicalCorrection: true`）；默认 `false`。需要配置 `AI_HEAR_LLM_URL` / `AI_HEAR_LLM_API_KEY` / `AI_HEAR_LLM_MODEL`，或 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY`；未配置时自动跳过，不影响分析 |
 | `options` | 否 | 分析参数，通常不用改 |
 
@@ -1045,7 +1045,7 @@ node eval/run.mjs --manifest eval/my-dataset.json
 }
 ```
 
-- 音高/调性/BPM/噪声/复调条目走本地 DSP 内核；`instrument` 条目必须走**生产 AST/Demucs 路径**（通过 8790 `/instruments` 分轨+分类，`source` 为 `ast` 或清唱 `vocal` 才计入精度）；若服务不可用回退成启发式，该条会被跳过或整组标为 skipped，**不会把启发式分数冒充生产准确率**。
+- 音高/调性/BPM/噪声/复调条目走本地 DSP 内核；`instrument` 条目必须走**生产 AST/Demucs 路径**（通过 8790 `/instruments` 分轨+分类，`source` 为 `ast` 才计入精度）；若服务不可用回退成启发式，该条会被跳过或整组标为 skipped，**不会把启发式分数冒充生产准确率**。
 - `lyrics` 条目把音频发给 ASR 服务（默认 `http://127.0.0.1:8790/transcribe`，可用 `--asr-url` 或清单里的 `asrUrl` 改），与 `reference` 比较输出 **CER**（去标点/空白/大小写后的字符编辑距离 ÷ 参考字符数，中文主指标）与 **WER**（仅对空格分词语言如英文计算；中文等多字语言不按空格切词，`wer` 为 `null` 并注明看 CER），并给出 micro/macro CER 与逐条明细。
 - 调性条目也支持 `"tonic": "C", "mode": "major|minor"`；歌词条目可选 `speech: true` / `demucs: false` 控制 ASR 路径；不存在的可选字段不会静默造数，缺少参考文本的条目会被跳过。
 - 指标实现与测试见 `eval/core.mjs`、`eval/run.mjs`、`tests/eval-core.test.mjs`；`npm test` 会一并跑指标单测。

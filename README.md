@@ -44,7 +44,7 @@ docker compose up -d
 curl.exe http://127.0.0.1:8787/health
 ```
 
-看到 `{"ok":true,"version":"0.11.2","ffmpeg":true}` 就绪。最小命令行分析（需要先安装服务依赖）：
+看到 `{"ok":true,"version":"0.11.3","ffmpeg":true}` 就绪。最小命令行分析（需要先安装服务依赖）：
 
 ```bash
 cd integrations/server
@@ -102,4 +102,4 @@ node analyze.mjs "C:\music\song.mp3"
 
 **Keywords**：MCP · MCP Server · 声音分析 · 音频分析 · 音乐分析 · 音乐信息检索 · 环境声识别 · 声音事件检测 · 语音语气分析 · 声纹比对 · 调性识别 · 和弦识别 · 节奏检测 · 情感分析 · 歌词对齐 · 乐器识别 · 音频嵌入 · 实时流式 · NoneBot2 · Koishi · Yunzai · QQ 机器人 · Discord · Telegram · 飞书 · 微信 · DeepSeek Harness · Trae · Claude Code · Codex · audio analysis · music analysis · sound event detection · audio tagging · music information retrieval · chatbot
 
-MIT License · 当前版本 0.11.2
+MIT License · 当前版本 0.11.3

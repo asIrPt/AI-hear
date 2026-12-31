@@ -4,7 +4,7 @@
  */
 import { analyzeMusic, analyzeProsody, healthInfo, embedAudio, compareAudioSimilarity } from './analyzer.mjs';
 
-const VERSION = '0.11.2';
+const VERSION = '0.11.3';
 
 const TOOLS = [
   {
@@ -48,7 +48,7 @@ const TOOLS = [
         vocal_source: {
           type: 'string',
           enum: ['auto', 'mix', 'original'],
-          description: '人声来源：auto（清唱自动用原音频）/ mix（Demucs 分离）/ original（原音频）',
+          description: '人声来源：auto（默认，Demucs 分离人声轨）/ mix（强制 Demucs 分离）/ original（直接用原音频）',
         },
         title: {
           type: 'string',
