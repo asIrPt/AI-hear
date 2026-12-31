@@ -40,6 +40,8 @@ const INSTRUMENTS_TIMEOUT_MS = Number(process.env.INSTRUMENTS_TIMEOUT_MS) || 300
 const VOCAL_URL = process.env.VOCAL_URL || 'http://127.0.0.1:8790/vocal';
 const VOCAL_TIMEOUT_MS = Number(process.env.VOCAL_TIMEOUT_MS) || 300000;
 const VOCAL_WINDOW_SEC = Math.min(30, Math.max(5, Number(process.env.VOCAL_WINDOW_SEC) || 10));
+/** 乐器推测置信度低于此值只标低置信，不把分类结果改写成确定结论 */
+const INSTRUMENT_LOW_CONFIDENCE = 0.5;
 const LOW_CONFIDENCE_THRESHOLD = (() => {
   const value = Number(process.env.ASR_LOW_CONFIDENCE);
   return Number.isFinite(value) && value > 0 && value <= 1 ? value : 0.85;
@@ -628,6 +630,12 @@ function stemInstrumentVerdict(stemInstruments) {
   // 主类要占到多数窗口才作为反证，单个 10 秒窗的误判不足以推翻人声
   if (!(Number(stemInstruments.confidence) > 0.5)) return null;
   return { name: stemInstruments.primary, confidence: round(stemInstruments.confidence, 3) };
+}
+
+/** 低置信判定：置信度缺失、主类为不确定或低于阈值时只标低置信，不改写分类器结论。 */
+export function isLowConfidenceInstrument(primary, confidence) {
+  const value = Number(confidence);
+  return primary === '不确定' || !Number.isFinite(value) || value < INSTRUMENT_LOW_CONFIDENCE;
 }
 
 /**
@@ -1558,33 +1566,6 @@ export async function analyzeBuffer({
             source: 'ast',
           };
         }
-
-        // 人声轨能量长期占主导、其他轨很弱时，通常是清唱：乐器结论不可信
-        const cappellaSegments = segments.filter((segment) => {
-          const share = segment.stems || {};
-          return (
-            (share.vocals ?? 0) >= 0.55 &&
-            (share.other ?? 1) <= 0.2 &&
-            (share.guitar ?? 0) <= 0.2 &&
-            (share.piano ?? 0) <= 0.2
-          );
-        });
-        if (segments.length && cappellaSegments.length / segments.length >= 0.6) {
-          const vocalShare =
-            cappellaSegments.reduce((sum, segment) => sum + (segment.stems.vocals || 0), 0) /
-            cappellaSegments.length;
-          analysis.cappella = true;
-          analysis.instrumentTimeline = null;
-          analysis.instrumentTimelineSource = 'vocal';
-          analysis.instruments = {
-            primary: '人声（清唱）',
-            confidence: round(vocalShare, 2),
-            candidates: [],
-            detected: [],
-            events: [],
-            source: 'vocal',
-          };
-        }
       } catch (err) {
         analysis.instrumentTimelineSource = 'heuristic';
         if (analysis.instruments) analysis.instruments.source = 'heuristic';
@@ -1593,18 +1574,25 @@ export async function analyzeBuffer({
       analysis.instruments.source = 'heuristic';
     }
 
-    // AST / 清唱结论覆盖启发式时间线后，用最终数据重算情感（织体连贯度）
+    // 分类器结果原样保留；低置信只标注，不按分轨能量占比改写主类/候选
+    if (analysis.instruments) {
+      analysis.instruments.lowConfidence = isLowConfidenceInstrument(
+        analysis.instruments.primary,
+        analysis.instruments.confidence,
+      );
+    }
+
+    // AST 结论覆盖启发式时间线后，用最终数据重算情感（织体连贯度）
     if (
       analysis.instrumentTimelineSource === 'ast' ||
-      analysis.instrumentTimelineSource === 'ast-whole' ||
-      analysis.instrumentTimelineSource === 'vocal'
+      analysis.instrumentTimelineSource === 'ast-whole'
     ) {
       analysis.emotion = rebuildEmotion(analysis);
     }
 
     if (vocal) {
-      // 清唱本身就是干声，直接用原音频比分离轨更准；可用 vocal_source 强制指定
-      const useOriginal = vocalSource === 'original' || (vocalSource === 'auto' && analysis.cappella);
+      // 可用 vocal_source=original 强制直接用原音频，其余走 Demucs 分离
+      const useOriginal = vocalSource === 'original';
       try {
         if (useOriginal) {
           analysis.vocal = { ...buildVocalProfile(analysis), source: 'original' };
@@ -1704,18 +1692,19 @@ function buildText(result) {
   if (!noise) {
     if (result.instruments) {
       const ins = result.instruments;
-      if (ins.source === 'vocal') {
-        lines.push('乐器：未检出伴奏（疑似清唱）');
-      } else {
-        const others = (ins.candidates || [])
-          .map((item) => item.name)
-          .filter((name) => name !== ins.primary)
-          .slice(0, 2);
-        const suffix = others.length ? `；候选 ${others.join('、')}` : '';
-        lines.push(`乐器：${ins.primary}（推测 ${Math.round(ins.confidence * 100)}%）${suffix}`);
-        if (result.instrumentTimelineSource === 'ast-whole') {
-          lines.push('整曲分类：分轨不可用');
-        }
+      const others = (ins.candidates || [])
+        .filter((item) => item.name !== ins.primary)
+        .slice(0, 2)
+        .map((item) =>
+          Number.isFinite(Number(item.score))
+            ? `${item.name} ${Math.round(Number(item.score) * 100)}%`
+            : item.name,
+        );
+      const suffix = others.length ? `；候选 ${others.join('、')}` : '';
+      const low = ins.lowConfidence ? '，低置信' : '';
+      lines.push(`乐器：${ins.primary}（推测 ${Math.round(ins.confidence * 100)}%）${low}${suffix}`);
+      if (result.instrumentTimelineSource === 'ast-whole') {
+        lines.push('整曲分类：分轨不可用');
       }
     }
     if (result.instrumentTimeline && result.instrumentTimeline.length) {
@@ -1864,6 +1853,7 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
       ? {
           primary: analysis.instruments.primary,
           confidence: num(analysis.instruments.confidence),
+          lowConfidence: analysis.instruments.lowConfidence === true,
           detected: analysis.instruments.detected,
           events: analysis.instruments.events || [],
           source: analysis.instruments.source || null,
@@ -1876,7 +1866,6 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
     spectralCurve: analysis.spectralCurve || null,
     instrumentTimeline: analysis.instrumentTimeline || null,
     instrumentTimelineSource: analysis.instrumentTimelineSource || null,
-    cappella: Boolean(analysis.cappella),
     vocal: analysis.vocal || null,
     melody: {
       noteCount: m.noteCount,
@@ -2080,6 +2069,7 @@ export function buildCompactSummary(
       ? {
           primary: analysis.instruments.primary,
           confidence: num(analysis.instruments.confidence, 2),
+          lowConfidence: analysis.instruments.lowConfidence === true,
           detected: analysis.instruments.detected,
           events: analysis.instruments.events || [],
           source: analysis.instruments.source || null,
@@ -2098,7 +2088,6 @@ export function buildCompactSummary(
         }))
       : null,
     instrumentTimelineSource: analysis.instrumentTimelineSource || null,
-    cappella: Boolean(analysis.cappella),
     vocal: analysis.vocal || null,
     spectralCurve: analysis.spectralCurve
       ? {
@@ -2205,11 +2194,11 @@ export function buildMinimalSummary(analysis, alignment, filename = 'audio', asr
       ? {
           primary: analysis.instruments.primary,
           confidence: num(analysis.instruments.confidence),
+          lowConfidence: analysis.instruments.lowConfidence === true,
           events: (analysis.instruments.events || []).slice(0, 5),
           source: analysis.instruments.source || null,
         }
       : null,
-    cappella: Boolean(analysis.cappella),
     vocal: vocal
       ? {
           gender: vocal.gender,
@@ -2261,11 +2250,11 @@ export function buildMinimalSummary(analysis, alignment, filename = 'audio', asr
   if (analysis.rhythm.bpm) parts.push(`${analysis.rhythm.tempoLabel} ≈ ${Math.round(analysis.rhythm.bpm)} BPM`);
   if (timbre.labels) parts.push(`音色${timbre.labels.brightness}`);
   if (analysis.instruments) {
-    parts.push(`乐器 ${analysis.instruments.primary}（${Math.round((analysis.instruments.confidence || 0) * 100)}%）`);
+    const low = analysis.instruments.lowConfidence ? '，低置信' : '';
+    parts.push(`乐器 ${analysis.instruments.primary}（${Math.round((analysis.instruments.confidence || 0) * 100)}%）${low}`);
   }
   if (soundEventNames.length) parts.push(`声音事件 ${soundEventNames.join('/')}`);
   if (analysis.instrumentTimelineSource === 'ast-whole') parts.push('整曲分类：分轨不可用');
-  if (analysis.cappella) parts.push('清唱');
   if (vocal) parts.push(`人声 ${vocal.gender} · ${vocal.medianNote}`);
   const emotionLabel =
     emotion.ambiguous && emotion.runnerUp ? `${emotion.primary} / ${emotion.runnerUp.name}` : emotion.primary;

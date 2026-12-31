@@ -10,7 +10,7 @@
   },
   "sideEffects": false,
   "scripts": {
-    "test": "node --test tests/mcp-tools.test.mjs tests/visualize-core.test.mjs tests/stream-core.test.mjs tests/eval-core.test.mjs integrations/server/noise-gate.test.mjs integrations/server/prosody-core.test.mjs integrations/server/sound-events.test.mjs",
+    "test": "node --test tests/mcp-tools.test.mjs tests/visualize-core.test.mjs tests/stream-core.test.mjs tests/eval-core.test.mjs integrations/server/noise-gate.test.mjs integrations/server/prosody-core.test.mjs integrations/server/sound-events.test.mjs integrations/server/instrument-confidence.test.mjs",
     "demo": "node scripts/demo.mjs --open",
     "eval": "node eval/run.mjs --baseline eval/results/synthetic-baseline.json",
     "eval:update": "node eval/run.mjs --update-baseline eval/results/synthetic-baseline.json"
