@@ -17,6 +17,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install server dependencies
+        run: npm ci
+        working-directory: integrations/server
+      - name: Install DeepSeek Harness dependencies
+        run: npm ci
+        working-directory: integrations/deepseek-harness
       - name: Run tests
         run: npm test
       - name: Check evaluation baseline
