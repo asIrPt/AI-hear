@@ -8,7 +8,7 @@
 - **调性**：12 音级色谱 + Krumhansl-Schmuckler 轮廓，输出大小调、置信度与候选；色度用 8192 点长窗计算（44.1 kHz 下 4096 点只有 10.8 Hz/bin，低音区的小三度 B 与大三度 A# 差不到一个 bin，会把和弦系统性判成大三、调性系统性判成大调）。调式还会与和弦层互校：主和弦的三音过半落在另一端时以和弦为准改判，并在结果里标 `modeAdjusted`
 - **音色**：频谱质心、滚降、平坦度、带宽、频谱通量、过零率、谐波能量比、奇偶谐波比
 - **乐器推测**：结合频谱分布、谐波结构、起音瞬态与持续音特征，推测钢琴、吉他、弦乐、贝斯、管乐、合成器、鼓/打击乐等主要乐器及候选；ASR 服务可用时改用 AudioSet AST 模型按 10 秒逐段识别，输出“0:10–0:20 笛子/长笛”这样的乐器时间线，避免整曲平均把中段乐器冲淡。分轨默认用 `htdemucs_6s` 额外拆出吉他/钢琴两轨，减少“吉他听成钢琴”；分轨不可用时会退回整曲分类，此时 `instrumentTimelineSource=ast-whole`，摘要里会写「整曲分类：分轨不可用」
-- **人声分析**：`vocal: true` 时用 Demucs 分离人声轨，单独分析性别、音域、平均音高、颤音、气声比例与演唱情感，并按 10 秒窗给出**音区时间线**（低音区 / 中音区 / 高音区 / 双音区交替）。性别是整条轨的属性，只判一次：看音区 5% 分位（稳定唱到的最低音）落在哪——< 150 Hz（≈D3，男高音常用最低音 C3 上方一个半音）判男声，> 195 Hz（≈G3，女低音常用最低音 E3 上方约三个半音）判女声，中间的 150–195 Hz 是两性重叠区，一律输出“中性/未定”；双音区交替覆盖过半窗口时同样未定（此时下限只反映较低的那个声部）。音区边界用音名锚点 A3 = 220 Hz、A4 = 440 Hz，不随曲目移动。“双音区交替”只说明这里有两个高度在来回切换，不声称两个人在唱——单靠基频分不出对唱与旋律在两个和弦音之间往返。分位点、阈值、音区边界都登记在 `integrations/server/vocal-construct.mjs` 的构念表里，`rev` 随结果输出，改数字必须升 rev。若音高稳定段（±50 音分内保持 ≥0.3 秒）占比不到一半，判为**说唱/念白**：此时音高轨迹由辅音和鼓点串音主导，音区时间线与声部结论都不输出，只报 `style: "说唱/念白"` 和原因。分离出的人声轨若被 AST 判成弦乐/管乐/钢琴等持续音乐器，会输出“未检测到明显人声（人声轨更像弦乐）”并附 `likelyInstrument`；乐器识别不再按分轨能量占比改判清唱，分类器给出的主类、候选、置信度与 `lowConfidence` 标记原样保留；人声分析只有 `vocal_source=original` 才直接用原音频，其余（auto / mix）走 Demucs 分离。结论带 `genderEvidence`（下限音名与 Hz、分位点、阈值、双音区占比、`voicedShare`、判据版本 `profileRev`）。判断“这条轨到底有没有人声”用的是 `voicedShare`：**分母只数发声帧**（过静音阈值的帧才参与音高检测），不是全曲帧数——用全曲帧数等于拿“素材里有多少停顿”去否证人声，3 秒语音、前奏很长的歌都会被误判成没有人声（`rev2` 修的就是这个）。纯音乐会直接判成“未检测到明显人声”
+- **人声分析**：`vocal: true` 时用 Demucs 分离人声轨，单独分析声部印象与置信度、音域、平均音高、颤音、气声比例与演唱情感，并按 10 秒窗给出**音区时间线**（低音区 / 中音区 / 高音区 / 双音区交替）。声部印象是整条轨的属性，只判一次，不写成确定的性别鉴定：先看音区 5% 分位（稳定唱到的最低音）落在哪——< 150 Hz（≈D3，男高音常用最低音 C3 上方一个半音）给“听起来偏男声”，> 195 Hz（≈G3，女低音常用最低音 E3 上方约三个半音）给“听起来偏女声”，中间的 150–195 Hz 是两性重叠区，一律输出“中性/未定”；再拿 `/vocal` 人声轨 AST 标签里的 `Male singing` / `Female singing` 做反证，标签指向相反时同样降级为“中性/未定”（只否决、不反向改判）。置信度为启发式（不是校准概率）：`0.5 + 0.5 × min(1, 距判定边界的半音数 / 12)`，未定时为 `null`。AST 看的不只是音高，还有音色与共鸣，但唱歌、耳语、孩子、伪音、烟嗓或多人叠在一起时同样容易翻车，所以只作“听起来偏……”的参考。双音区交替覆盖过半窗口时同样未定（此时下限只反映较低的那个声部）。音区边界用音名锚点 A3 = 220 Hz、A4 = 440 Hz，不随曲目移动。“双音区交替”只说明这里有两个高度在来回切换，不声称两个人在唱——单靠基频分不出对唱与旋律在两个和弦音之间往返。分位点、阈值、音区边界都登记在 `integrations/server/vocal-construct.mjs` 的构念表里，`rev` 随结果输出，改数字必须升 rev。若音高稳定段（±50 音分内保持 ≥0.3 秒）占比不到一半，判为**说唱/念白**：此时音高轨迹由辅音和鼓点串音主导，音区时间线与声部结论都不输出，只报 `style: "说唱/念白"` 和原因。分离出的人声轨若被 AST 判成弦乐/管乐/钢琴等持续音乐器，会输出“未检测到明显人声（人声轨更像弦乐）”并附 `likelyInstrument`；乐器识别不再按分轨能量占比改判清唱，分类器给出的主类、候选、置信度与 `lowConfidence` 标记原样保留；人声分析只有 `vocal_source=original` 才直接用原音频，其余（auto / mix）走 Demucs 分离。结论带 `gender`（`听起来偏男声` / `听起来偏女声` / `中性/未定`）、`genderConfidence` 与 `genderEvidence`（下限音名与 Hz、分位点、阈值、音高结论 `pitchVerdict` / `pitchConfidence`、AST 标签 `astSinging` / `astRelation`、双音区占比、`voicedShare`、判据版本 `profileRev`）。判断“这条轨到底有没有人声”用的是 `voicedShare`：**分母只数发声帧**（过静音阈值的帧才参与音高检测），不是全曲帧数——用全曲帧数等于拿“素材里有多少停顿”去否证人声，3 秒语音、前奏很长的歌都会被误判成没有人声（`rev2` 修的就是这个）。纯音乐会直接判成“未检测到明显人声”
 - **音色记忆（声纹比对）**：用 ECAPA 说话人嵌入（默认 `speechbrain/spkrec-ecapa-voxceleb`）记住/比较一个人的音色，看的是说话人声纹而不是音高；有伴奏时默认先 Demucs 分离人声轨再提嵌入，纯清唱/干声可用 `source: "original"` 跳过分离。`POST /voice-memory/remember` 记住，`POST /voice-memory/compare` 与记忆比对，`POST /voice-memory/compare-pair` 直接比两段；结果只给「像同一个人 / 拿不准 / 不太像同一个人」与余弦相似度，不确认身份。默认阈值 `0.50`（`SPEAKER_MATCH_THRESHOLD`），按自标样本调：同人长片段约 0.62–0.91，异人约 0.06–0.34；短录音（几秒）或分数接近阈值时会标「拿不准」
 - **频谱走势**：按时间窗计算频谱质心与高频能量曲线，输出趋势、波动、峰值位置和归一化签名；签名按各自均值归一化，适合区分平均值相同但走势不同的变奏
 - **旋律走向**：音高轮廓、级进/跳进比例、音程分布、音符密度
@@ -133,14 +133,18 @@ curl.exe http://127.0.0.1:8787/health
 # 轻量：Vosk（约 42MB 模型）
 node integrations/asr/setup.mjs --start
 
-# 更好效果：faster-whisper large-v3-turbo + Demucs 人声分离
+# 更好效果：先判语种再切模型（推荐：中文/日文 → Fun-ASR-Nano，英文/其他 → Whisper large-v3）
+node integrations/asr/setup.mjs --backend auto --start --restart
+
+# 也可只装单一后端
+node integrations/asr/setup.mjs --backend funasr --start --restart
 node integrations/asr/setup.mjs --backend whisper --start --restart
 ```
 
-安装器会创建 Python venv、安装依赖并下载模型，然后在 `http://127.0.0.1:8790` 启动 ASR 服务。Whisper 后端首次会安装 CUDA 版 PyTorch（约 2.7GB），并下载 `large-v3-turbo`（约 1.6GB）；Demucs 权重（`htdemucs` 约 80MB、`htdemucs_6s` 约 52MB）也会在这一步预下载到 `~/.cache/torch/hub/checkpoints`，不再等到第一次分离时才拉。Whisper 依赖清单还包含 `speechbrain` 与 `torchaudio`，用于音色记忆的 ECAPA 声纹模型；首次提取声纹时会下载 `speechbrain/spkrec-ecapa-voxceleb`（约 80MB）到 `~/.cache/ai-hear/speaker/ecapa-voxceleb`。`HF_ENDPOINT` 在 `asr_server.py` 顶部、任何 `huggingface_hub` 导入之前默认设为 `https://hf-mirror.com`（用户显式配置会保留），避免首次加载声纹时直连 `huggingface.co` 卡住；需要官方源可显式设 `HF_ENDPOINT=https://huggingface.co`。显存不足或 CUDA 不可用时自动回退 CPU。乐器时间线会额外下载 AudioSet AST 模型（约 350MB）。只用 Vosk 后端时 `requirements.txt` 仍保持轻量（只有 vosk），声纹默认关闭、`/speaker/embedding` 返回 503 和明确提示，不会 500；需要音色记忆时在 venv 里装 `speechbrain torch torchaudio`（装了会自动启用，或显式 `SPEAKER=1`），或改用 Whisper 后端；`SPEAKER=0` 可关闭声纹功能。
+安装器会创建 Python venv、安装依赖并下载模型，然后在 `http://127.0.0.1:8790` 启动 ASR 服务。重后端（`auto` / `funasr` / `whisper`）首次会安装 CUDA 版 PyTorch（约 2.7GB）；`auto` 同时准备 Fun-ASR-Nano（约 1.6GB）、Whisper `large-v3`（约 3.1GB）和 `faster-whisper-tiny` 语种模型（约 75MB）；`funasr` 下载 `Fun-ASR-Nano-2512-hf`（约 1.6GB，需要 `transformers>=5.17`，模型长音频按静音切块并用 token 概率估计句置信度）；`whisper` 下载 `large-v3`（约 3.1GB；也可设 `--whisper-model large-v3-turbo` 换约 1.6GB 的轻量模型，速度更快但中文歌声效果略差）；Demucs 权重（`htdemucs` 约 80MB、`htdemucs_6s` 约 52MB）也会在这一步预下载到 `~/.cache/torch/hub/checkpoints`，不再等到第一次分离时才拉。Whisper 依赖清单还包含 `speechbrain` 与 `torchaudio`，用于音色记忆的 ECAPA 声纹模型；首次提取声纹时会下载 `speechbrain/spkrec-ecapa-voxceleb`（约 80MB）到 `~/.cache/ai-hear/speaker/ecapa-voxceleb`。`HF_ENDPOINT` 在 `asr_server.py` 顶部、任何 `huggingface_hub` 导入之前默认设为 `https://hf-mirror.com`（用户显式配置会保留），避免首次加载声纹时直连 `huggingface.co` 卡住；需要官方源可显式设 `HF_ENDPOINT=https://huggingface.co`。显存不足或 CUDA 不可用时自动回退 CPU。乐器时间线会额外下载 AudioSet AST 模型（约 350MB）。只用 Vosk 后端时 `requirements.txt` 仍保持轻量（只有 vosk），声纹默认关闭、`/speaker/embedding` 返回 503 和明确提示，不会 500；需要音色记忆时在 venv 里装 `speechbrain torch torchaudio`（装了会自动启用，或显式 `SPEAKER=1`），或改用 Whisper 后端；`SPEAKER=0` 可关闭声纹功能。
 
 - `GET /health`：检查后端、模型、设备、乐器模型、声纹模型加载状态
-- `POST /transcribe`：音频 Base64 → 带时间戳的识别段落；可选 `language`（`zh` / `en`…）、`speech: true` 或 `demucs: false`（跳过 Demucs 人声分离与 VAD，语音输入用）
+- `POST /transcribe`：音频 Base64 → 带时间戳的识别段落；可选 `language`（`zh` / `en`…）、`speech: true` 或 `demucs: false`（跳过 Demucs 人声分离与 VAD，语音输入用）。`ASR_BACKEND=funasr` 时走 Fun-ASR-Nano（`backend: "funasr"`），`ASR_BACKEND=whisper` 时走 faster-whisper（`backend: "faster-whisper"`）
 - `POST /instruments`：音频 Base64 → 按 10 秒窗口返回乐器时间线与整曲汇总
 - `POST /vocal`：音频 Base64 → Demucs 分离人声轨，返回 16k 单声道 WAV 的 Base64；同时按 10 秒窗给这条“人声轨”本身做一次乐器分类（`stemInstruments`），供分析侧判断它到底像不像人声
 - `POST /speaker/embedding`：音频 Base64 → 说话人声纹嵌入（ECAPA，192 维）；可选 `source: "auto" | "original" | "vocals"`，`auto` 默认先 Demucs 分离人声，清唱/干声可用 `original` 跳过分离
@@ -149,13 +153,17 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 
 | 变量 | 说明 |
 |---|---|
-| `ASR_BACKEND` | `vosk`（默认）或 `whisper` |
-| `WHISPER_MODEL` | 默认 `large-v3-turbo` |
+| `ASR_BACKEND` | `vosk`（默认轻量）、`auto`（推荐：先判语种，中文/日文→Fun-ASR-Nano，英文/其他→Whisper）、`funasr`（只走 Fun-ASR-Nano）或 `whisper`（只走 faster-whisper） |
+| `ASR_LANGID_MODEL` / `ASR_LANGID_MODEL_PATH` / `ASR_LANGID_MIN_PROBABILITY` | `auto` 后端的语种判别模型（默认 `tiny`，CPU int8，约 75MB）、本地路径、最低置信度（默认 0.5，低于或失败回退 Whisper） |
+| `FUNASR_MODEL` / `FUNASR_MODEL_PATH` | `funasr` 后端模型名（默认 `FunAudioLLM/Fun-ASR-Nano-2512-hf`）与本地目录（默认 `~/.cache/ai-hear/asr/fun-asr-nano-2512`） |
+| `FUNASR_DEVICE` / `FUNASR_CHUNK_SEC` / `FUNASR_MAX_NEW_TOKENS` | `funasr` 设备（auto）、长音频按静音切块上限秒数（默认 25）、单块生成 token 上限（默认 512） |
+| `WHISPER_MODEL` | 默认 `large-v3`；可设 `large-v3-turbo`（更快、约 1.6GB，中文歌声效果略差） |
 | `WHISPER_DEVICE` | `auto` / `cuda` / `cpu` |
 | `WHISPER_LANGUAGE` | 默认 `auto`（自动检测），也可指定 `zh` / `en` / `ja` 等 |
-| `WHISPER_PROMPT` | 歌词转写提示词；默认按歌词场景提示 |
+| `WHISPER_PROMPT` | 歌词转写提示词（非中文歌及显式自定义时使用）；默认「Transcribe the lyrics of this song.」 |
+| `WHISPER_PROMPT_ZH` | 自动检测或指定为中文歌时使用的提示词；默认「请用简体中文转写这首歌的歌词。」。英文歌词提示在中文快歌/伴奏强时容易漂成英文或俄文乱码 |
 | `WHISPER_SPEECH_PROMPT` | 语音输入（`speech: true`）的提示词；默认中文用「以下是普通话的句子，请用简体中文转写。」，设为空字符串则不用提示。英文歌词提示会把中文语音带成英文译文，所以语音输入不复用 `WHISPER_PROMPT` |
-| `WHISPER_CONDITION` | `0` 关闭上下文条件，默认开启 |
+| `WHISPER_CONDITION` | `1` 开启上下文条件，**默认关闭**（`0`）：唱歌时一次字幕套话/幻觉会被上下文带到整首，关闭后更稳；短语音等需要上下文时可设为 `1` |
 | `AI_HEAR_LLM_URL` / `AI_HEAR_LLM_API_KEY` / `AI_HEAR_LLM_MODEL` | 可选古文纠错（`classical: true`）用的 OpenAI 兼容 LLM；不配 `AI_HEAR_LLM_URL` 时，有 `DEEPSEEK_API_KEY` 默认用 DeepSeek，有 `OPENAI_API_KEY` 默认用 OpenAI；未配置时纠错自动跳过。也可用 `CLASSICAL_CORRECT_URL` / `CLASSICAL_CORRECT_API_KEY` / `CLASSICAL_CORRECT_MODEL` |
 | `DEMUCS` | `0` 关闭人声分离，默认开启 |
 | `INSTRUMENTS` | `0` 关闭乐器时间线，默认开启 |
@@ -1075,7 +1083,7 @@ node eval/run.mjs --manifest eval/my-dataset.json
 - SILK 头不携带采样率，默认 24000Hz；特殊样本需要手动指定。
 - 分析服务是单进程同步计算，个人 bot 够用；高并发建议多实例或加队列。
 - **多语言歌词只支持单语言解码**：ASR 用开头几十秒定一个语言，整首按它解。歌里混用两种语言时，另一种语言能出来一部分（模型对熟悉片段会照记忆输出），但质量参差、且不会告诉你哪句不可信；如果开头是外语，整首可能被带偏（中文说唱被当英文解就是这类）。有 LRC、人工字幕轨或简介歌词时不受影响，因为取词不走 ASR。需要强制语言就用 `WHISPER_LANGUAGE=zh`。
-- **说唱 / 念白目前不支持声部判定**：音高稳定段占比低于一半时会判成 `style: "说唱/念白"`，此时性别输出“中性/未定”、不出音区时间线，因为音高轨迹由辅音和鼓点串音主导，按音区判性别必然错（实测把一首男声说唱读成女声，音区下限被抬高了一个八度）。同样是这类素材，ASR 识别率也很低：快速中英文说唱几乎每句都会被标（?）。
+- **说唱 / 念白目前不支持声部判定**：音高稳定段占比低于一半时会判成 `style: "说唱/念白"`，此时声部输出“中性/未定”、不出音区时间线，因为音高轨迹由辅音和鼓点串音主导，按音区判声部必然错（实测把一首男声说唱读成偏女声，音区下限被抬高了一个八度）。同样是这类素材，ASR 识别率也很低：快速中英文说唱几乎每句都会被标（?）。
 - 视频支持**直链**与**平台页面**（B站/YouTube/抖音等，需要 yt-dlp，且受站点登录态与地区限制）；硬字幕（烧在画面里的字）不做 OCR，取词只到人工字幕轨、简介歌词和 ASR 为止。大视频建议先 `ffmpeg -i in.mp4 -vn -ac 1 -ar 44100 out.wav` 再分析。
 - 分析服务和 ASR 服务的媒体上限都是 40MB；视频通常远大于音频，超出时先提取音轨。
 - 服务默认只监听 `127.0.0.1`。如果要暴露到公网，请加认证、限流和反向代理。

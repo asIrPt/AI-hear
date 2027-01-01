@@ -43,6 +43,10 @@ MAX_AUDIO = 40 * 1024 * 1024
 BACKEND = (os.environ.get("ASR_BACKEND") or "vosk").strip().lower()
 if BACKEND in ("faster-whisper", "faster_whisper", "whisperx"):
     BACKEND = "whisper"
+if BACKEND in ("funasr", "fun-asr", "fun_asr", "funasr-nano", "fun-asr-nano"):
+    BACKEND = "funasr"
+if BACKEND in ("auto", "hybrid", "route", "router"):
+    BACKEND = "auto"
 
 
 def default_vosk_model_path() -> str:
@@ -51,23 +55,42 @@ def default_vosk_model_path() -> str:
 
 
 VOSK_MODEL_PATH = os.environ.get("VOSK_MODEL_PATH") or default_vosk_model_path()
-WHISPER_MODEL = os.environ.get("WHISPER_MODEL") or "large-v3-turbo"
+WHISPER_MODEL = os.environ.get("WHISPER_MODEL") or "large-v3"
 WHISPER_DEVICE = os.environ.get("WHISPER_DEVICE") or "auto"
 WHISPER_COMPUTE = os.environ.get("WHISPER_COMPUTE_TYPE") or ""
 WHISPER_LANGUAGE = (os.environ.get("WHISPER_LANGUAGE") or "auto").strip().lower()
 WHISPER_LANGUAGE_ARG = None if WHISPER_LANGUAGE in ("auto", "detect", "none", "") else WHISPER_LANGUAGE
-WHISPER_PROMPT = os.environ.get("WHISPER_PROMPT") or "Transcribe the lyrics of this song."
+_whisper_prompt_env = (os.environ.get("WHISPER_PROMPT") or "").strip()
+WHISPER_PROMPT_CUSTOM = bool(_whisper_prompt_env)
+WHISPER_PROMPT = _whisper_prompt_env or "Transcribe the lyrics of this song."
+# 中文歌单独用中文提示词：英文提示词在中文快歌/有伴奏时容易漂成英文或俄文乱码
+WHISPER_PROMPT_ZH = (
+    os.environ.get("WHISPER_PROMPT_ZH") or "请用简体中文转写这首歌的歌词。"
+).strip()
 # 语音输入（speech:true）不用英文歌词提示词：英文 prompt 会把中文语音带成英文译文
 WHISPER_SPEECH_PROMPT = os.environ.get("WHISPER_SPEECH_PROMPT")
-# 静音或弱唱段 Whisper 常输出的固定套话，命中就丢弃
+# 静音或弱唱段 Whisper 常输出的固定套话/字幕署名，命中就丢弃
 WHISPER_BOILERPLATE = (
-    "transcription by castingwords",
-    "transcribe the lyrics",
-    "amara.org",
+    "transcription by",
+    "translation by",
+    "subtitles by",
     "字幕由",
+    "字幕志愿者",
+    "中文字幕志愿者",
+    "字幕提供",
+    "字幕翻译",
+    "中文字幕翻译",
+    "请用简体中文字幕",
     "感谢观看",
     "谢谢观看",
     "请不吝点赞",
+    "订阅 转发",
+    "打赏支持",
+    "明镜与点点",
+    "优优独播剧场",
+    "yoyo television",
+    "transcribe the lyrics",
+    "amara.org",
 )
 # 短语音（speech:true）在弱音/噪声上容易复读训练集里的字幕套话，或把提示词原样吐出来。
 # 命中这些短语时改用无提示词重试；重试仍命中就丢弃，避免把垃圾文字插进输入框。
@@ -83,12 +106,29 @@ WHISPER_SPEECH_HALLUCINATION_HINTS = (
     "请用简体中文字幕",
     "中文字幕翻译",
 )
-WHISPER_CONDITION = (os.environ.get("WHISPER_CONDITION") or "1").strip().lower() not in (
+WHISPER_CONDITION = (os.environ.get("WHISPER_CONDITION") or "0").strip().lower() not in (
     "0",
     "false",
     "no",
     "off",
 )
+# Fun-ASR-Nano：通义 FunAudioLLM 的歌声/说唱友好模型（中/英/日，800M），用来替代 faster-whisper
+# 做歌词转写；需要 transformers>=5.17 的原生实现（FunAsrNanoForConditionalGeneration）
+FUNASR_MODEL = os.environ.get("FUNASR_MODEL") or "FunAudioLLM/Fun-ASR-Nano-2512-hf"
+FUNASR_MODEL_PATH = os.environ.get("FUNASR_MODEL_PATH") or os.path.join(
+    os.path.expanduser("~"), ".cache", "ai-hear", "asr", "fun-asr-nano-2512"
+)
+FUNASR_DEVICE = os.environ.get("FUNASR_DEVICE") or "auto"
+# 单次喂给模型的音频上限（秒）：超长整曲按静音切成多段再拼，避免 LLM 上下文/显存压力；
+# 0 表示不切、整首直接送（仅调试用）
+FUNASR_CHUNK_SEC = float(os.environ.get("FUNASR_CHUNK_SEC") or 25)
+FUNASR_MAX_NEW_TOKENS = int(os.environ.get("FUNASR_MAX_NEW_TOKENS") or 512)
+# auto 后端：先用轻量 faster-whisper-tiny（CPU int8，约 75MB）判语种，再按语种挑模型
+LANGID_MODEL_NAME = os.environ.get("ASR_LANGID_MODEL") or "tiny"
+LANGID_MODEL_PATH = os.environ.get("ASR_LANGID_MODEL_PATH") or os.path.join(
+    os.path.expanduser("~"), ".cache", "ai-hear", "asr", f"faster-whisper-{LANGID_MODEL_NAME}"
+)
+LANGID_MIN_PROBABILITY = float(os.environ.get("ASR_LANGID_MIN_PROBABILITY") or 0.5)
 DEMUCS_MODEL = os.environ.get("DEMUCS_MODEL") or "htdemucs"
 DEMUCS_ENABLED = os.environ.get("DEMUCS", "1").strip().lower() not in ("0", "false", "no", "off")
 
@@ -136,6 +176,12 @@ AUDIO_EMBEDDING_MIN_SEC = float(os.environ.get("AUDIO_EMBEDDING_MIN_SEC") or 0.5
 VOSK_MODEL = None
 WHISPER_MODEL_INSTANCE = None
 WHISPER_DEVICE_RESOLVED = None
+FUNASR_MODEL_INSTANCE = None
+FUNASR_PROCESSOR_INSTANCE = None
+FUNASR_DEVICE_RESOLVED = None
+LANGID_MODEL_INSTANCE = None
+LAST_ENGINE_USED = None
+PRELOAD_DONE = False
 MODEL_LOCK = threading.Lock()
 TRANSCRIBE_LOCK = threading.Lock()
 LOAD_ERROR = None
@@ -155,7 +201,10 @@ DEMUCS_LOCK = threading.Lock()
 # 装了 speechbrain 或显式 SPEAKER=1 时才在 Vosk 下开启，Whisper 后端默认开启。
 _speaker_env = os.environ.get("SPEAKER")
 if _speaker_env is None:
-    SPEAKER_ENABLED = BACKEND == "whisper" or importlib.util.find_spec("speechbrain") is not None
+    SPEAKER_ENABLED = (
+        BACKEND in ("whisper", "funasr", "auto")
+        or importlib.util.find_spec("speechbrain") is not None
+    )
 else:
     SPEAKER_ENABLED = _speaker_env.strip().lower() not in ("0", "false", "no", "off")
 SPEAKER_MODEL = os.environ.get("SPEAKER_MODEL") or "speechbrain/spkrec-ecapa-voxceleb"
@@ -711,6 +760,14 @@ def transcribe_whisper_file(path, work_dir, language=None, skip_demucs=False):
             print(f"[asr] 人声分离失败，改用原音频：{exc}", file=sys.stderr)
 
     audio_path = vocal_path or input_wav
+    vad_options = {
+        "threshold": 0.3,
+        "min_speech_duration_ms": 100,
+        "min_silence_duration_ms": 200,
+        "speech_pad_ms": 200,
+    }
+    effective_language = language_arg
+    language_probability = None
     if skip_demucs:
         if WHISPER_SPEECH_PROMPT is not None:
             speech_prompt = WHISPER_SPEECH_PROMPT.strip()
@@ -724,21 +781,39 @@ def transcribe_whisper_file(path, work_dir, language=None, skip_demucs=False):
                 speech_prompt = ""
         initial_prompt = speech_prompt or None
     else:
-        initial_prompt = WHISPER_PROMPT or None
+        # 自动语种先检测一次：既用来按语种选歌词提示词（中文歌用中文 prompt），
+        # 也避免 transcribe 内部再检测一遍；检测失败则退回自动检测
+        if effective_language is None:
+            try:
+                from faster_whisper.audio import decode_audio
+
+                detect_audio = decode_audio(audio_path, sampling_rate=16000)
+                detected_lang, detected_prob, _all_probs = model.detect_language(
+                    audio=detect_audio,
+                    vad_filter=bool(vocal_path),
+                    vad_parameters=vad_options,
+                )
+                if detected_lang:
+                    effective_language = detected_lang
+                    language_probability = round(float(detected_prob), 3)
+            except Exception as exc:
+                print(f"[asr] 语种检测失败，改由转写自动检测：{exc}", file=sys.stderr)
+        if WHISPER_PROMPT_CUSTOM:
+            initial_prompt = WHISPER_PROMPT or None
+        elif (effective_language or "").lower().startswith("zh"):
+            initial_prompt = WHISPER_PROMPT_ZH or None
+        else:
+            initial_prompt = WHISPER_PROMPT or None
+
     def run_pass(prompt):
         segments_iter, pass_info = model.transcribe(
             audio_path,
-            language=language_arg,
+            language=effective_language,
             word_timestamps=True,
             # 有干净人声时才用 VAD；没有分离成功时，VAD 容易把歌声当噪声整段丢掉
             vad_filter=bool(vocal_path),
             # 唱歌有长音和弱起，放宽阈值并缩短静音判断，避免整句被跳过
-            vad_parameters={
-                "threshold": 0.3,
-                "min_speech_duration_ms": 100,
-                "min_silence_duration_ms": 200,
-                "speech_pad_ms": 200,
-            },
+            vad_parameters=vad_options,
             beam_size=5,
             condition_on_previous_text=WHISPER_CONDITION,
             initial_prompt=prompt,
@@ -800,12 +875,578 @@ def transcribe_whisper_file(path, work_dir, language=None, skip_demucs=False):
         "model": WHISPER_MODEL,
         "device": WHISPER_DEVICE_RESOLVED or resolve_whisper_device(),
         "demucs": bool(vocal_path),
-        "language": detected_language or language_arg or WHISPER_LANGUAGE,
+        "language": detected_language or effective_language or language_arg or WHISPER_LANGUAGE,
+        "languageAuto": language_arg is None,
+        "languageProbability": language_probability,
+        "duration": round(duration, 3),
+        "text": text,
+        "segments": segments,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Fun-ASR-Nano 后端（FunAudioLLM，中/英/日歌词与说唱）
+# ---------------------------------------------------------------------------
+
+FUNASR_LANGUAGE_MAP = {
+    "zh": "zh",
+    "zh-cn": "zh",
+    "cmn": "zh",
+    "yue": "zh",
+    "en": "en",
+    "en-us": "en",
+    "en-gb": "en",
+    "ja": "ja",
+    "ja-jp": "ja",
+}
+
+
+def resolve_funasr_device():
+    if FUNASR_DEVICE and FUNASR_DEVICE.strip().lower() not in ("auto", ""):
+        return FUNASR_DEVICE.strip()
+    try:
+        import torch
+
+        return "cuda:0" if torch.cuda.is_available() else "cpu"
+    except Exception:
+        return "cpu"
+
+
+def resolve_funasr_source():
+    """优先用 setup.mjs 下载到本地的 transformers 格式模型目录（config.json + model.safetensors）。"""
+    if (
+        os.path.isdir(FUNASR_MODEL_PATH)
+        and os.path.isfile(os.path.join(FUNASR_MODEL_PATH, "config.json"))
+        and os.path.isfile(os.path.join(FUNASR_MODEL_PATH, "model.safetensors"))
+    ):
+        return FUNASR_MODEL_PATH
+    return FUNASR_MODEL
+
+
+def resolve_funasr_torch_dtype(torch, device):
+    if str(device).startswith("cuda"):
+        try:
+            if torch.cuda.is_bf16_supported():
+                return torch.bfloat16
+        except Exception:
+            pass
+        return torch.float16
+    return torch.float32
+
+
+def get_funasr_model():
+    global FUNASR_MODEL_INSTANCE, FUNASR_PROCESSOR_INSTANCE, FUNASR_DEVICE_RESOLVED, LOAD_ERROR
+    with MODEL_LOCK:
+        if FUNASR_MODEL_INSTANCE is None:
+            import torch
+            from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+
+            source = resolve_funasr_source()
+            local_only = os.path.isdir(source)
+            device = resolve_funasr_device()
+            dtype = resolve_funasr_torch_dtype(torch, device)
+            try:
+                processor = AutoProcessor.from_pretrained(
+                    source, local_files_only=local_only, trust_remote_code=False
+                )
+                model = AutoModelForSpeechSeq2Seq.from_pretrained(
+                    source, local_files_only=local_only, trust_remote_code=False, dtype=dtype
+                ).to(device).eval()
+                FUNASR_PROCESSOR_INSTANCE = processor
+                FUNASR_MODEL_INSTANCE = model
+                FUNASR_DEVICE_RESOLVED = device
+            except Exception as exc:
+                if str(device).startswith("cuda"):
+                    print(f"[asr] Fun-ASR CUDA 初始化失败，回退 CPU：{exc}", file=sys.stderr)
+                    dtype = torch.float32
+                    processor = AutoProcessor.from_pretrained(
+                        source, local_files_only=local_only, trust_remote_code=False
+                    )
+                    model = AutoModelForSpeechSeq2Seq.from_pretrained(
+                        source, local_files_only=local_only, trust_remote_code=False, dtype=dtype
+                    ).to("cpu").eval()
+                    FUNASR_PROCESSOR_INSTANCE = processor
+                    FUNASR_MODEL_INSTANCE = model
+                    FUNASR_DEVICE_RESOLVED = "cpu"
+                else:
+                    LOAD_ERROR = str(exc)
+                    raise
+        return FUNASR_MODEL_INSTANCE, FUNASR_PROCESSOR_INSTANCE
+
+
+def split_audio_for_funasr(audio_path, work_dir, max_sec, overlap_sec=0.0):
+    """把 16k 单声道 WAV 按静音点切成 <= max_sec 的片段并裁掉首尾静音。
+
+    唱歌整曲直接喂给 LLM 型 ASR 会吃很长上下文，长歌容易失控；在目标边界附近找
+    能量最低的 30ms 帧切开，尽量落在换气/间奏处。返回 [(path, offset_sec, duration)]，
+    offset 是裁剪后片段在原始音频里的起点（用于还原时间戳）。
+    """
+    import numpy as np
+    import soundfile as sf
+
+    data, sr = sf.read(audio_path, dtype="float32", always_2d=False)
+    if getattr(data, "ndim", 1) > 1:
+        data = data.mean(axis=1)
+    duration = len(data) / float(sr) if sr else 0.0
+    if duration <= 0:
+        return []
+    if max_sec <= 0:
+        return [(audio_path, 0.0, duration)]
+    frame = max(1, int(sr * 0.03))
+    hop = max(1, int(sr * 0.015))
+
+    def frame_rms(segment):
+        if len(segment) < frame:
+            return np.zeros(0, dtype=np.float32)
+        count = 1 + (len(segment) - frame) // hop
+        out = np.empty(count, dtype=np.float32)
+        for i in range(count):
+            part = segment[i * hop : i * hop + frame]
+            out[i] = float(np.sqrt(np.mean(part * part)))
+        return out
+
+    rms = frame_rms(data)
+    if rms.size == 0:
+        return []
+    global_peak = float(rms.max())
+    if global_peak < 0.001:
+        return []
+    active_threshold = max(global_peak * 0.02, 0.001)
+
+    def trim_silence(segment):
+        seg_rms = frame_rms(segment)
+        if seg_rms.size == 0:
+            return None
+        active = np.where(seg_rms >= active_threshold)[0]
+        if active.size == 0:
+            return None
+        start = max(0, int(active[0] * hop - 0.05 * sr))
+        end = min(len(segment), int(active[-1] * hop + frame + 0.05 * sr))
+        if end - start < int(0.3 * sr):
+            return None
+        return segment[start:end], start, end
+
+    frames = rms.size
+    chunks = []
+    start_frame = 0
+    while start_frame * hop / sr < duration - 0.05:
+        start_sec = start_frame * hop / sr
+        target = start_sec + max_sec
+        if target >= duration:
+            end_frame = len(data)
+            end_sec = duration
+        else:
+            lo_sec = max(start_sec + max_sec * 0.55, target - min(4.0, max_sec * 0.25))
+            hi_sec = min(duration - 0.05, target + min(1.5, max_sec * 0.15))
+            lo_f = max(start_frame + 1, int(lo_sec * sr / hop))
+            hi_f = min(frames - 1, int(hi_sec * sr / hop))
+            if hi_f <= lo_f:
+                end_frame = int(target * sr)
+            else:
+                best = lo_f + int(np.argmin(rms[lo_f:hi_f]))
+                end_frame = min(len(data), best * hop)
+            end_sec = end_frame / sr
+        if end_sec - start_sec < 0.3:
+            end_frame = len(data)
+            end_sec = duration
+        start_sample = start_frame * hop if start_frame else 0
+        trimmed = trim_silence(data[start_sample:end_frame])
+        if trimmed:
+            chunk, trim_start, _trim_end = trimmed
+            chunk_path = os.path.join(work_dir, f"funasr-chunk-{len(chunks)}.wav")
+            sf.write(chunk_path, chunk, sr, subtype="PCM_16")
+            offset_sec = round((start_sample + trim_start) / sr, 3)
+            chunks.append((chunk_path, offset_sec, round(len(chunk) / sr, 3)))
+        if end_frame >= len(data):
+            break
+        start_frame = end_frame // hop
+    return chunks
+
+
+_FUNASR_SENTENCE_END = set("。！？!?；;.\n")
+_FUNASR_CLAUSE_END = set("，,、：:")
+_FUNASR_PUNCT = set("。！？!?；;，,、：:.…—-\"'“”‘’（）()[]【】《》 \t\n")
+
+
+def _funasr_is_cjk(ch):
+    return "\u4e00" <= ch <= "\u9fff"
+
+
+def funasr_decode_chunk(model, processor, device, chunk_path, language_code=None):
+    """用 transformers 原生接口解码单个音频块，返回 (text, tokens)。
+
+    tokens 为 BPE 子词及其生成概率（softmax 概率）；文字与概率一一对齐，
+    后面展开成字符级再按句聚合，得到与 Whisper 相同结构的 segments。
+    """
+    import torch
+
+    request = {
+        "audio": chunk_path,
+        "processor_kwargs": {
+            "return_tensors": "pt",
+            "audio_kwargs": {"sampling_rate": 16000},
+            "text_kwargs": {"padding": True},
+        },
+    }
+    if language_code:
+        request["language"] = language_code
+    inputs = processor.apply_transcription_request(**request)
+    inputs = {k: (v.to(device) if torch.is_tensor(v) else v) for k, v in inputs.items()}
+    with torch.inference_mode():
+        generated = model.generate(
+            **inputs,
+            max_new_tokens=FUNASR_MAX_NEW_TOKENS,
+            do_sample=False,
+            return_dict_in_generate=True,
+            output_scores=True,
+        )
+    width = inputs["input_ids"].shape[1]
+    seq = generated.sequences[:, width:]
+    text = processor.batch_decode(seq, skip_special_tokens=True)[0]
+    tokenizer = processor.tokenizer
+    scores = generated.scores or ()
+    pieces = []
+    for step, token_id in enumerate(seq[0].tolist()):
+        if step >= len(scores):
+            break
+        logits = scores[step]
+        prob = float(torch.softmax(logits.float(), dim=-1)[0, token_id].item())
+        piece = tokenizer.decode([token_id], skip_special_tokens=True)
+        if not piece:
+            continue
+        pieces.append({"piece": piece, "probability": min(1.0, max(0.0, prob))})
+    # "/sil" 是模型标静音/停顿的文本标记，可能被 BPE 拆成 "/s" + "il" 等多个 token；
+    # 在拼接后的文本里定位它的字符区间，把覆盖到的 token 整段去掉
+    offsets = []
+    pos = 0
+    for item in pieces:
+        length = len(item["piece"])
+        offsets.append((pos, pos + length, item))
+        pos += length
+    joined = "".join(item["piece"] for item in pieces)
+    sil_spans = []
+    cursor = 0
+    while True:
+        idx = joined.find("/sil", cursor)
+        if idx < 0:
+            break
+        sil_spans.append((idx, idx + 4))
+        cursor = idx + 4
+    tokens = []
+    for start, end, item in offsets:
+        if any(start < sil_end and end > sil_start for sil_start, sil_end in sil_spans):
+            continue
+        tokens.append({"token": item["piece"], "probability": item["probability"]})
+    return text, tokens
+
+
+def funasr_tokens_to_segments(tokens, offset_sec=0.0, duration=0.0):
+    """把 Fun-ASR token+概率展开为字符级并按句末标点聚句，产出 Whisper 同构 segments。
+
+    没有逐字时间戳：在音频块的时间范围内按非空白字符数线性分配（块按静音切开，
+    误差通常在一句以内）；标点不参与句置信度。
+    """
+    chars = []
+    for item in tokens or []:
+        tok = str(item.get("token") or "")
+        prob = float(item.get("probability") or 0.0)
+        prob = min(1.0, max(0.0, prob))
+        for ch in tok:
+            chars.append({"char": ch, "prob": prob})
+    if not chars:
+        return []
+    visible_total = max(1, sum(1 for c in chars if not c["char"].isspace()))
+    cursor = 0
+    for c in chars:
+        if c["char"].isspace():
+            pos = offset_sec + duration * (cursor / visible_total)
+            c["start"] = round(pos, 3)
+            c["end"] = round(pos, 3)
+            continue
+        start = offset_sec + duration * (cursor / visible_total)
+        cursor += 1
+        end = offset_sec + duration * (cursor / visible_total)
+        c["start"] = round(start, 3)
+        c["end"] = round(end, 3)
+
+    segments = []
+    current = []
+    visible_in_current = 0
+
+    def flush():
+        nonlocal visible_in_current
+        if not current:
+            visible_in_current = 0
+            return
+        text = "".join(c["char"] for c in current).strip()
+        words = []
+        confs = []
+        for c in current:
+            ch = c["char"]
+            if ch.isspace() or ch in _FUNASR_PUNCT:
+                continue
+            words.append(
+                {
+                    "word": ch,
+                    "start": c["start"],
+                    "end": c["end"],
+                    "confidence": round(c["prob"], 3),
+                }
+            )
+            confs.append(c["prob"])
+        if text and words:
+            confidence = round(sum(confs) / len(confs), 3) if confs else 0.0
+            segments.append(
+                {
+                    "start": words[0]["start"],
+                    "end": max(words[0]["end"], words[-1]["end"]),
+                    "text": text,
+                    "confidence": min(1.0, max(0.0, confidence)),
+                    "words": words,
+                }
+            )
+        current.clear()
+        visible_in_current = 0
+
+    for c in chars:
+        current.append(c)
+        ch = c["char"]
+        if not ch.isspace() and ch not in _FUNASR_PUNCT:
+            visible_in_current += 1
+        if ch in _FUNASR_SENTENCE_END:
+            flush()
+        elif ch in _FUNASR_CLAUSE_END:
+            # 中文按逗号切句更自然；英文逗号连着读时先不切，避免句子碎成两三个词
+            cjk_break = ch in "，、：；：" or any(_funasr_is_cjk(x["char"]) for x in current)
+            if cjk_break and visible_in_current >= 4:
+                flush()
+            elif visible_in_current >= 24 or (current and c["end"] - current[0]["start"] >= 10):
+                flush()
+        elif visible_in_current >= 30 and (ch.isspace() or _funasr_is_cjk(ch)):
+            flush()
+        elif current and c["end"] - current[0]["start"] >= 16 and (
+            ch.isspace() or ch in _FUNASR_PUNCT or _funasr_is_cjk(ch)
+        ):
+            flush()
+    flush()
+    return segments
+
+
+def transcribe_funasr_file(path, work_dir, language=None, skip_demucs=False):
+    model, processor = get_funasr_model()
+    device = FUNASR_DEVICE_RESOLVED or resolve_funasr_device()
+    request_language = normalize_language(language)
+    language_arg = request_language or WHISPER_LANGUAGE_ARG
+    input_wav = os.path.join(work_dir, "input16k.wav")
+    run_ffmpeg_to_wav(path, input_wav)
+
+    vocal_path = None
+    if DEMUCS_ENABLED and not skip_demucs:
+        try:
+            demucs_input = os.path.join(work_dir, "input44k.wav")
+            run_ffmpeg_to_wav(path, demucs_input, 44100, 2)
+            vocal_path = separate_vocals(demucs_input, work_dir)
+        except Exception as exc:
+            print(f"[asr] 人声分离失败，改用原音频：{exc}", file=sys.stderr)
+
+    if vocal_path:
+        audio_path = os.path.join(work_dir, "vocal16k.wav")
+        run_ffmpeg_to_wav(vocal_path, audio_path, 16000, 1)
+    else:
+        audio_path = input_wav
+
+    chunks = split_audio_for_funasr(audio_path, work_dir, FUNASR_CHUNK_SEC)
+    language_for_model = FUNASR_LANGUAGE_MAP.get(language_arg) if language_arg else None
+    resolved_language = language_for_model
+    segments = []
+    for chunk_path, offset_sec, chunk_dur in chunks:
+        try:
+            _raw_text, tokens = funasr_decode_chunk(
+                model, processor, device, chunk_path, resolved_language
+            )
+        except Exception as exc:
+            print(f"[asr] Fun-ASR 分段解码失败：{exc}", file=sys.stderr)
+            continue
+        chunk_segments = []
+        for seg in funasr_tokens_to_segments(tokens, offset_sec, chunk_dur):
+            lowered = seg["text"].lower()
+            if any(pattern in lowered for pattern in WHISPER_BOILERPLATE):
+                continue
+            visible_chars = sum(
+                1 for ch in seg["text"] if not ch.isspace() and ch not in _FUNASR_PUNCT
+            )
+            # 丢弃静音/噪声段上硬蹦出来的极短低置信碎片（如 "the" / "哎。"）
+            if visible_chars <= 3 and seg["confidence"] < 0.35:
+                continue
+            chunk_segments.append(seg)
+        if not chunk_segments:
+            continue
+        if resolved_language is None:
+            # 用第一段有内容的转写锁定整首歌的语种，避免后面切块各判各的、中英混杂
+            joined = "".join(seg["text"] for seg in chunk_segments)
+            cjk = sum(1 for ch in joined if _funasr_is_cjk(ch))
+            kana = sum(1 for ch in joined if "\u3040" <= ch <= "\u30ff")
+            visible = sum(1 for ch in joined if ch.isalnum() or _funasr_is_cjk(ch))
+            avg_conf = sum(seg["confidence"] for seg in chunk_segments) / len(chunk_segments)
+            if visible >= 3 and avg_conf >= 0.5:
+                if kana >= max(2, cjk * 0.2):
+                    resolved_language = "ja"
+                elif cjk >= max(1, int(visible * 0.2)):
+                    resolved_language = "zh"
+                else:
+                    resolved_language = "en"
+        segments.extend(chunk_segments)
+    if resolved_language in ("en", "zh"):
+        # 丢掉与整首歌语种明显不符的碎片（如英文歌前奏噪声蹦出一句日文假名）
+        filtered = []
+        for seg in segments:
+            text = seg["text"]
+            ascii_letters = sum(1 for ch in text if ch.isascii() and ch.isalpha())
+            cjk = sum(1 for ch in text if _funasr_is_cjk(ch))
+            kana = sum(1 for ch in text if "\u3040" <= ch <= "\u30ff")
+            hangul = sum(1 for ch in text if "\uac00" <= ch <= "\ud7af")
+            cyrillic = sum(1 for ch in text if "\u0400" <= ch <= "\u04ff")
+            if resolved_language == "en":
+                if (kana or hangul or cyrillic or cjk) and ascii_letters == 0:
+                    continue
+            elif (kana or hangul or cyrillic) and cjk == 0:
+                continue
+            filtered.append(seg)
+        segments = filtered
+    segments.sort(key=lambda item: item["start"])
+    text = "".join(segment["text"] for segment in segments)
+    duration = segments[-1]["end"] if segments else 0
+    return {
+        "backend": "funasr",
+        "model": FUNASR_MODEL,
+        "device": FUNASR_DEVICE_RESOLVED or resolve_funasr_device(),
+        "demucs": bool(vocal_path),
+        "language": resolved_language or language_arg or "auto",
         "languageAuto": language_arg is None,
         "duration": round(duration, 3),
         "text": text,
         "segments": segments,
     }
+
+
+# ---------------------------------------------------------------------------
+# auto 后端：先判语种，再按语种切换引擎（中文/日文→Fun-ASR-Nano，其余→Whisper）
+# ---------------------------------------------------------------------------
+
+def free_gpu_memory():
+    import gc
+
+    gc.collect()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            torch.cuda.ipc_collect()
+    except Exception:
+        pass
+
+
+def unload_whisper_model():
+    global WHISPER_MODEL_INSTANCE, WHISPER_DEVICE_RESOLVED
+    if WHISPER_MODEL_INSTANCE is not None:
+        WHISPER_MODEL_INSTANCE = None
+        WHISPER_DEVICE_RESOLVED = None
+        free_gpu_memory()
+
+
+def unload_funasr_model():
+    global FUNASR_MODEL_INSTANCE, FUNASR_PROCESSOR_INSTANCE, FUNASR_DEVICE_RESOLVED
+    if FUNASR_MODEL_INSTANCE is not None or FUNASR_PROCESSOR_INSTANCE is not None:
+        FUNASR_MODEL_INSTANCE = None
+        FUNASR_PROCESSOR_INSTANCE = None
+        FUNASR_DEVICE_RESOLVED = None
+        free_gpu_memory()
+
+
+def get_langid_model():
+    global LANGID_MODEL_INSTANCE
+    if LANGID_MODEL_INSTANCE is None:
+        from faster_whisper import WhisperModel
+
+        source = LANGID_MODEL_PATH if os.path.isfile(os.path.join(LANGID_MODEL_PATH, "model.bin")) else LANGID_MODEL_NAME
+        # 语种判别放 CPU int8：只跑前 30 秒，占内存很小，不和生成模型抢显存
+        LANGID_MODEL_INSTANCE = WhisperModel(source, device="cpu", compute_type="int8")
+    return LANGID_MODEL_INSTANCE
+
+
+def detect_language_with_langid(audio_path):
+    from faster_whisper.audio import decode_audio
+
+    model = get_langid_model()
+    audio = decode_audio(audio_path, sampling_rate=16000)
+    lang, prob, _all_probs = model.detect_language(audio=audio, vad_filter=False)
+    return lang, round(float(prob), 3)
+
+
+def route_engine_for_language(lang, prob=None):
+    code = (lang or "").strip().lower()
+    if not code:
+        return "whisper"
+    if prob is not None and prob < LANGID_MIN_PROBABILITY:
+        return "whisper"
+    if code.startswith("zh") or code in ("cmn", "yue", "wuu", "nan", "hak"):
+        return "funasr"
+    if code.startswith("ja"):
+        return "funasr"
+    return "whisper"
+
+
+def prepare_engine_for_route(route):
+    """GPU 显存只够常驻一个生成模型：切引擎前先把另一个卸掉。"""
+    if route == "funasr":
+        if WHISPER_MODEL_INSTANCE is not None:
+            unload_whisper_model()
+        get_funasr_model()
+    else:
+        if FUNASR_MODEL_INSTANCE is not None or FUNASR_PROCESSOR_INSTANCE is not None:
+            unload_funasr_model()
+        get_whisper_model()
+
+
+def transcribe_auto_file(path, work_dir, language=None, skip_demucs=False):
+    global LAST_ENGINE_USED
+    request_language = normalize_language(language)
+    language_arg = request_language or WHISPER_LANGUAGE_ARG
+    detected_lang = None
+    detected_prob = None
+    if skip_demucs:
+        # 语音输入沿用 Whisper 的说话提示词与防幻觉重试逻辑
+        route = "whisper"
+    elif language_arg:
+        detected_lang = language_arg
+        detected_prob = 1.0
+        route = route_engine_for_language(language_arg, 1.0)
+    else:
+        try:
+            detect_wav = os.path.join(work_dir, "langid16k.wav")
+            run_ffmpeg_to_wav(path, detect_wav)
+            detected_lang, detected_prob = detect_language_with_langid(detect_wav)
+        except Exception as exc:
+            print(f"[asr] 语种检测失败，默认走 Whisper：{exc}", file=sys.stderr)
+        route = route_engine_for_language(detected_lang, detected_prob)
+    print(
+        f"[asr] auto route: lang={detected_lang}({detected_prob}) -> {route}",
+        file=sys.stderr,
+    )
+    prepare_engine_for_route(route)
+    LAST_ENGINE_USED = route
+    if route == "funasr":
+        result = transcribe_funasr_file(path, work_dir, detected_lang or language_arg, skip_demucs)
+    else:
+        result = transcribe_whisper_file(path, work_dir, detected_lang or language_arg, skip_demucs)
+    result["routedBy"] = "auto"
+    result["languageDetected"] = detected_lang
+    result["languageProbability"] = detected_prob
+    result["engine"] = route
+    if language_arg is None:
+        result["languageAuto"] = True
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1548,6 +2189,47 @@ def health_payload():
             "loaded": WHISPER_MODEL_INSTANCE is not None,
             "error": LOAD_ERROR,
         }
+    if BACKEND == "funasr":
+        return {
+            **base,
+            "backend": "funasr",
+            "model": FUNASR_MODEL,
+            "modelPath": resolve_funasr_source(),
+            "device": FUNASR_DEVICE_RESOLVED or resolve_funasr_device(),
+            "demucs": DEMUCS_ENABLED,
+            "demucsModel": DEMUCS_MODEL if DEMUCS_ENABLED else None,
+            "language": WHISPER_LANGUAGE,
+            "languageAuto": WHISPER_LANGUAGE_ARG is None,
+            "chunkSec": FUNASR_CHUNK_SEC,
+            "loaded": FUNASR_MODEL_INSTANCE is not None,
+            "error": LOAD_ERROR,
+        }
+    if BACKEND == "auto":
+        return {
+            **base,
+            "backend": "auto",
+            "model": f"{FUNASR_MODEL} + {WHISPER_MODEL}",
+            "routes": {"zh": "funasr", "ja": "funasr", "default": "whisper"},
+            "langid": {
+                "model": LANGID_MODEL_NAME,
+                "path": LANGID_MODEL_PATH,
+                "minProbability": LANGID_MIN_PROBABILITY,
+                "loaded": LANGID_MODEL_INSTANCE is not None,
+            },
+            "funasrModel": FUNASR_MODEL,
+            "funasrModelPath": resolve_funasr_source(),
+            "whisperModel": WHISPER_MODEL,
+            "whisperModelPath": resolve_whisper_model(),
+            "activeEngine": LAST_ENGINE_USED,
+            "device": WHISPER_DEVICE_RESOLVED or FUNASR_DEVICE_RESOLVED or "auto",
+            "demucs": DEMUCS_ENABLED,
+            "demucsModel": DEMUCS_MODEL if DEMUCS_ENABLED else None,
+            "language": WHISPER_LANGUAGE,
+            "languageAuto": WHISPER_LANGUAGE_ARG is None,
+            "loaded": LANGID_MODEL_INSTANCE is not None and PRELOAD_DONE,
+            "preloaded": PRELOAD_DONE,
+            "error": LOAD_ERROR,
+        }
     return {
         **base,
         "backend": "vosk",
@@ -1561,6 +2243,10 @@ def health_payload():
 def transcribe_file(path, work_dir, language=None, skip_demucs=False):
     if BACKEND == "whisper":
         return transcribe_whisper_file(path, work_dir, language, skip_demucs)
+    if BACKEND == "funasr":
+        return transcribe_funasr_file(path, work_dir, language, skip_demucs)
+    if BACKEND == "auto":
+        return transcribe_auto_file(path, work_dir, language, skip_demucs)
     return transcribe_vosk_file(path)
 
 
@@ -1672,10 +2358,14 @@ def preload_instruments():
 
 
 def preload_model():
-    global LOAD_ERROR
+    global LOAD_ERROR, PRELOAD_DONE
     try:
         if BACKEND == "whisper":
             get_whisper_model()
+        elif BACKEND == "funasr":
+            get_funasr_model()
+        elif BACKEND == "auto":
+            get_langid_model()
         else:
             get_vosk_model()
         print("[asr] 模型加载完成", file=sys.stderr)
@@ -1687,6 +2377,7 @@ def preload_model():
             preload_instruments()
         if SPEAKER_ENABLED:
             preload_speaker()
+        PRELOAD_DONE = True
 
 
 def main():
@@ -1697,6 +2388,18 @@ def main():
         print(f"[asr] faster-whisper ASR server on http://{HOST}:{PORT}", file=sys.stderr)
         print(
             f"[asr] model: {WHISPER_MODEL} device: {WHISPER_DEVICE} demucs: {DEMUCS_ENABLED}",
+            file=sys.stderr,
+        )
+    elif BACKEND == "funasr":
+        print(f"[asr] Fun-ASR ASR server on http://{HOST}:{PORT}", file=sys.stderr)
+        print(
+            f"[asr] model: {FUNASR_MODEL} path: {resolve_funasr_source()} device: {FUNASR_DEVICE} demucs: {DEMUCS_ENABLED}",
+            file=sys.stderr,
+        )
+    elif BACKEND == "auto":
+        print(f"[asr] auto-route ASR server on http://{HOST}:{PORT}", file=sys.stderr)
+        print(
+            f"[asr] langid: {LANGID_MODEL_PATH} | zh/ja -> funasr ({FUNASR_MODEL}) | default -> whisper ({WHISPER_MODEL}) | demucs: {DEMUCS_ENABLED}",
             file=sys.stderr,
         )
     else:

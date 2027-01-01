@@ -8,7 +8,7 @@
  */
 
 export const VOICE_PROFILE = Object.freeze({
-  rev: 2,
+  rev: 3,
   /**
    * 音区下限取 5% 分位。2% 分位容易被单帧倍频/气息噪声拉低，
    * 5% 表示“确实稳定唱到过的最低音”。分位点只由抗离群决定，不随曲目调整。
@@ -20,12 +20,20 @@ export const VOICE_PROFILE = Object.freeze({
    * 声部阈值（Hz），出处是声部音域惯例里的锚点音名：
    *   男高音（tenor）常用最低音约 C3 = 130.8 Hz
    *   女低音（contralto）常用最低音约 E3 = 164.8 Hz
-   * floor < 150 Hz（≈D3，男高音最低音上方一个半音）→ 整轨唱进过男声低音区，判男声；
-   * floor > 195 Hz（≈G3，女低音最低音上方约三个半音）→ 整轨没有男声低音区，判女声；
+   * floor < 150 Hz（≈D3，男高音最低音上方一个半音）→ 听起来偏男声；
+   * floor > 195 Hz（≈G3，女低音最低音上方约三个半音）→ 听起来偏女声；
    * 150–195 Hz 是两性都可能出现的重叠区，一律输出未定，不硬判。
+   * 这只是按音区下限给的“听起来偏……”印象，不是性别鉴定；还须过 AST 标签反证（见 vocal.gender_cast）。
    */
   maleFloorMaxHz: 150,
   femaleFloorMinHz: 195,
+  /**
+   * 声部置信度（启发式，不是校准概率）：由 floor 距判定边界的音程距离线性映射。
+   * 边界上 = genderConfidenceMin（0.5），离边界 genderConfidenceSpanSemitones（12 半音 = 一个八度）时到 1.0。
+   * 只描述音高证据强弱；被 AST 标签反证或双音区/说唱降级时置信度为空。
+   */
+  genderConfidenceMin: 0.5,
+  genderConfidenceSpanSemitones: 12,
   /**
    * 音区边界（Hz）用音名锚点 A3 = 220、A4 = 440，不随曲目移动。
    * 不用“按本曲音域切三分”：那会让边界跟着数据跑，同一段人声换首歌就换标签。
@@ -93,9 +101,28 @@ export const VOICE_CONSTRUCTS = Object.freeze([
     formula: 'percentile(voiced frames, VOICE_PROFILE.floorPercentile)',
     source: '声部音域惯例：男高音最低音约 C3(130.8 Hz)、女低音最低音约 E3(164.8 Hz)',
     knownFailure: [
-      'Demucs 分离不干净时低音区会混入贝斯/低音提琴，floor 被拉低而误判男声',
+      'Demucs 分离不干净时低音区会混入贝斯/低音提琴，floor 被拉低而偏男声',
       '只用假声、从不落回胸声的男声，floor 会落在重叠区，只能输出未定',
-      '整曲都在高音区时，floor 反映的是编曲写法，不是声部',
+      '整曲都在高音区时，floor 反映的是编曲写法而非声部：高音区男声可能越过 195 Hz 被判偏女声（rev3 用 AST 标签反证兜底）',
+      '耳语、气声、烟嗓会让基频检测跳八度或漏帧，floor 被抬高',
+      '孩子、伪音（男唱女声/女唱男声）与多人叠唱时，音高与音色线索都不再指向单一说话人声部',
+    ],
+  },
+  {
+    id: 'vocal.gender_cast',
+    unit: 'label + confidence 0-1',
+    series: 'floorHz（5% 分位）判定 + /vocal 返回的 stemInstruments.labels（Male singing / Female singing）',
+    formula:
+      'floor<150→听起来偏男声；floor>195→听起来偏女声；150–195→中性/未定；' +
+      '若音高结论与 AST 歌声性别标签相反（对侧标签在返回标签中出现且分值高于同侧，缺失按 0）→中性/未定（只否决，不反向改判）；' +
+      '双音区交替过半或说唱/念白→中性/未定；' +
+      '置信度 = 0.5 + 0.5 × min(1, 距判定边界音程 / 12)，未定时为 null',
+    source:
+      '边界音程=floor 到 150/195 Hz 阈值的半音距离（一个八度封顶）；AST 标签来自已有 AudioSet AST 人声轨分类，不额外加模型',
+    knownFailure: [
+      'AST 看的不只是音高，还有音色与共鸣；但唱歌、耳语、孩子、伪音、烟嗓或多人叠在一起时，Male/Female singing 标签本身也容易翻车',
+      '只把 AST 当作反证（冲突时降级为未定），不会用标签强行改判；因此与音高冲突的正确男声/女声会被保守地报成未定',
+      '置信度是音高证据强弱的启发式映射，不是校准过的概率；只输出“听起来偏男声/女声”，不是性别鉴定',
     ],
   },
   {

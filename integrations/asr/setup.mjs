@@ -49,33 +49,43 @@ function printJson(value) {
 const args = parseArgs(process.argv.slice(2));
 const backend = String(args.backend || 'vosk').toLowerCase();
 const whisperBackend = backend === 'whisper' || backend === 'faster-whisper';
-if (!whisperBackend && backend !== 'vosk') {
-  printJson({ ok: false, error: `不支持的后端：${backend}（可选 vosk / whisper）` });
+const funasrBackend = backend === 'funasr' || backend === 'fun-asr' || backend === 'fun-asr-nano';
+const autoBackend = backend === 'auto' || backend === 'hybrid';
+const heavyBackend = whisperBackend || funasrBackend || autoBackend;
+if (!heavyBackend && backend !== 'vosk') {
+  printJson({ ok: false, error: `不支持的后端：${backend}（可选 vosk / auto / funasr / whisper）` });
   process.exit(1);
 }
-const whisperModel = args['whisper-model'] || process.env.WHISPER_MODEL || 'large-v3-turbo';
+const whisperModel = args['whisper-model'] || process.env.WHISPER_MODEL || 'large-v3';
 const isWhisperPath = path.isAbsolute(whisperModel) || /[\\/]/.test(whisperModel);
 const whisperModelDir = isWhisperPath
   ? whisperModel
   : path.join(MODEL_ROOT, `faster-whisper-${whisperModel.replace(/[^\w.-]/g, '_')}`);
+const funasrModelName = process.env.FUNASR_MODEL || 'FunAudioLLM/Fun-ASR-Nano-2512-hf';
+const funasrModelDir = process.env.FUNASR_MODEL_PATH || path.join(MODEL_ROOT, 'fun-asr-nano-2512');
+const langidModelName = process.env.ASR_LANGID_MODEL || 'tiny';
+const langidModelDir =
+  process.env.ASR_LANGID_MODEL_PATH || path.join(MODEL_ROOT, `faster-whisper-${langidModelName}`);
 const whisperDevice = args.device || process.env.WHISPER_DEVICE || 'auto';
 const whisperLanguage = args.language || process.env.WHISPER_LANGUAGE || 'auto';
 const demucsEnabled = !args['no-demucs'];
 const demucsModel = args['demucs-model'] || process.env.DEMUCS_MODEL || 'htdemucs';
-const desiredBackend = whisperBackend ? 'faster-whisper' : 'vosk';
+const desiredBackend = whisperBackend ? 'faster-whisper' : funasrBackend ? 'funasr' : autoBackend ? 'auto' : 'vosk';
 let demucsModelReady = false;
 
 if (args.help) {
   console.log(`本地 ASR 安装器
 
 用法：
-  node integrations/asr/setup.mjs [--backend vosk|whisper] [--start] [--restart]
+  node integrations/asr/setup.mjs [--backend vosk|auto|funasr|whisper] [--start] [--restart]
 
---backend <name>    vosk（默认，轻量）或 whisper（faster-whisper + Demucs，效果更好）
+--backend <name>    vosk（默认，轻量）、auto（推荐：先判语种，中文/日文走 Fun-ASR-Nano，
+                    英文/其他走 Whisper large-v3）、funasr（只装 Fun-ASR-Nano）
+                    或 whisper（只装 faster-whisper）
 --start             安装完成后后台启动 ASR 服务
 --restart           启动前先停止已有实例
 --skip-model        跳过模型下载
---whisper-model     默认 large-v3-turbo
+--whisper-model     whisper 模型，默认 large-v3（可设 large-v3-turbo 换速度）
 --stem-model        乐器分轨模型，默认 htdemucs_6s（额外拆吉他/钢琴）
 --device            auto / cuda / cpu，默认 auto
 --language          auto（默认，自动检测）/ zh / en / ja...
@@ -152,7 +162,7 @@ async function main() {
   }
   run(PYTHON, ['-m', 'pip', 'install', '-q', '--upgrade', 'pip'], HERE);
 
-  if (whisperBackend) {
+  if (heavyBackend) {
     if (args.cpu) {
       run(PYTHON, ['-m', 'pip', 'install', 'torch', 'torchaudio'], HERE);
     } else {
@@ -173,7 +183,46 @@ async function main() {
       HERE,
       { HF_ENDPOINT: process.env.HF_ENDPOINT || 'https://hf-mirror.com', HF_HUB_DISABLE_XET: '1' },
     );
-    if (!args['skip-model'] && !isWhisperPath && !fs.existsSync(path.join(whisperModelDir, 'model.bin'))) {
+    if ((funasrBackend || autoBackend) && !args['skip-model'] && !fs.existsSync(path.join(funasrModelDir, 'model.safetensors'))) {
+      fs.mkdirSync(MODEL_ROOT, { recursive: true });
+      const allowPatterns = [
+        'config.json',
+        'generation_config.json',
+        'processor_config.json',
+        'chat_template.jinja',
+        'tokenizer.json',
+        'tokenizer_config.json',
+        'merges.txt',
+        'vocab.json',
+        'model.safetensors',
+      ];
+      const code =
+        'from huggingface_hub import snapshot_download\n' +
+        `print(snapshot_download(${JSON.stringify(funasrModelName)}, local_dir=${JSON.stringify(funasrModelDir)}, allow_patterns=${JSON.stringify(allowPatterns)}))\n`;
+      try {
+        run(PYTHON, ['-c', code], HERE, {
+          HF_ENDPOINT: process.env.HF_ENDPOINT || 'https://hf-mirror.com',
+          HF_HUB_DISABLE_XET: '1',
+        });
+      } catch (err) {
+        console.error(`[asr] Fun-ASR 模型下载失败，启动后会自动重试：${err.message}`);
+      }
+    }
+    if (autoBackend && !args['skip-model'] && !fs.existsSync(path.join(langidModelDir, 'model.bin'))) {
+      fs.mkdirSync(MODEL_ROOT, { recursive: true });
+      const code =
+        'from faster_whisper.utils import download_model\n' +
+        `print(download_model(${JSON.stringify(langidModelName)}, output_dir=${JSON.stringify(langidModelDir)}))\n`;
+      try {
+        run(PYTHON, ['-c', code], HERE, {
+          HF_ENDPOINT: process.env.HF_ENDPOINT || 'https://hf-mirror.com',
+          HF_HUB_DISABLE_XET: '1',
+        });
+      } catch (err) {
+        console.error(`[asr] 语种判别模型下载失败，启动后会自动重试：${err.message}`);
+      }
+    }
+    if ((whisperBackend || autoBackend) && !args['skip-model'] && !isWhisperPath && !fs.existsSync(path.join(whisperModelDir, 'model.bin'))) {
       fs.mkdirSync(MODEL_ROOT, { recursive: true });
       const code =
         'from faster_whisper.utils import download_model\n' +
@@ -233,12 +282,17 @@ async function main() {
         ...process.env,
         ASR_HOST: '127.0.0.1',
         ASR_PORT: '8790',
-        ASR_BACKEND: whisperBackend ? 'whisper' : 'vosk',
+        ASR_BACKEND: whisperBackend ? 'whisper' : funasrBackend ? 'funasr' : autoBackend ? 'auto' : 'vosk',
         VOSK_MODEL_PATH: MODEL_DIR,
         WHISPER_MODEL:
           fs.existsSync(path.join(whisperModelDir, 'model.bin')) ? whisperModelDir : whisperModel,
         WHISPER_LANGUAGE: whisperLanguage,
         WHISPER_DEVICE: whisperDevice,
+        FUNASR_MODEL: funasrModelName,
+        FUNASR_MODEL_PATH: funasrModelDir,
+        FUNASR_DEVICE: whisperDevice,
+        ASR_LANGID_MODEL: langidModelName,
+        ASR_LANGID_MODEL_PATH: langidModelDir,
         DEMUCS: demucsEnabled ? '1' : '0',
         DEMUCS_MODEL: demucsModel,
         HF_ENDPOINT: process.env.HF_ENDPOINT || 'https://hf-mirror.com',
@@ -252,7 +306,7 @@ async function main() {
     fs.writeFileSync(ASR_PID_FILE, String(child.pid), 'utf8');
     started = true;
 
-    const attempts = whisperBackend ? 1800 : 40;
+    const attempts = heavyBackend ? 1800 : 40;
     for (let i = 0; i < attempts; i++) {
       await new Promise((resolve) => setTimeout(resolve, 500));
       health = await checkHealth();
@@ -263,16 +317,22 @@ async function main() {
 
   const nextSteps = [];
   if (!health) {
-    nextSteps.push('启动 ASR：node integrations/asr/setup.mjs --backend ' + (whisperBackend ? 'whisper' : 'vosk') + ' --start');
+    nextSteps.push('启动 ASR：node integrations/asr/setup.mjs --backend ' + (whisperBackend ? 'whisper' : funasrBackend ? 'funasr' : autoBackend ? 'auto' : 'vosk') + ' --start');
   } else if (backendMismatch) {
     nextSteps.push(`当前运行的是 ${health.backend}，需要加 --restart 切换到 ${desiredBackend}`);
   }
   nextSteps.push('分析服务需要设置 ASR_URL=http://127.0.0.1:8790/transcribe（默认值即为此）');
-  if (whisperBackend) {
+  if (autoBackend) {
+    nextSteps.push('auto 后端首次会下载 Fun-ASR-Nano + Whisper large-v3 + tiny 语种模型（约 4.8GB）与 Demucs（约 1.3GB），请保持网络畅通');
+    nextSteps.push('中文/日文走 Fun-ASR-Nano，英文/其他走 Whisper large-v3；GPU 只常驻当前引擎，切换引擎约需几秒');
+  } else if (funasrBackend) {
+    nextSteps.push('Fun-ASR-Nano 首次识别会下载约 2GB 模型与 Demucs（约 1.3GB），请保持网络畅通');
+    nextSteps.push('显存不足或 CUDA 不可用时会自动回退 CPU，速度较慢');
+  } else if (whisperBackend) {
     nextSteps.push('首次识别会下载 Whisper / Demucs 模型（约 1.6GB），请保持网络畅通');
     nextSteps.push('显存不足或 CUDA 不可用时会自动回退 CPU，速度较慢');
   } else {
-    nextSteps.push('Vosk 是轻量离线模型，对唱歌的识别会有误差；需要更好效果请用 --backend whisper');
+    nextSteps.push('Vosk 是轻量离线模型，对唱歌的识别会有误差；需要更好效果请用 --backend auto');
   }
 
   printJson({
@@ -284,12 +344,18 @@ async function main() {
       ? fs.existsSync(path.join(whisperModelDir, 'model.bin'))
         ? whisperModelDir
         : whisperModel
-      : MODEL_DIR,
-    device: whisperBackend ? whisperDevice : null,
-    language: whisperBackend ? whisperLanguage : 'zh',
-    demucs: whisperBackend ? demucsEnabled : null,
-    demucsModelReady: whisperBackend && demucsEnabled ? demucsModelReady : null,
-    modelReady: whisperBackend ? Boolean(health && health.loaded) : hasModel(),
+      : funasrBackend
+        ? fs.existsSync(path.join(funasrModelDir, 'model.safetensors'))
+          ? funasrModelDir
+          : funasrModelName
+        : autoBackend
+          ? `${funasrModelName} + ${whisperModel} + langid:${langidModelName}`
+          : MODEL_DIR,
+    device: heavyBackend ? whisperDevice : null,
+    language: heavyBackend ? whisperLanguage : 'zh',
+    demucs: heavyBackend ? demucsEnabled : null,
+    demucsModelReady: heavyBackend && demucsEnabled ? demucsModelReady : null,
+    modelReady: heavyBackend ? Boolean(health && health.loaded) : hasModel(),
     started,
     health,
     startCommand: `"${PYTHON}" "${path.join(HERE, 'asr_server.py')}"`,

@@ -637,6 +637,95 @@ export function isLowConfidenceInstrument(primary, confidence) {
   return primary === '不确定' || !Number.isFinite(value) || value < INSTRUMENT_LOW_CONFIDENCE;
 }
 
+const AST_SINGING_GENDER_LABELS = Object.freeze({
+  male: 'Male singing',
+  female: 'Female singing',
+});
+
+/**
+ * 从 /vocal 返回的 stemInstruments.labels 里取 AST 的歌声性别标签得分。
+ * classify_vocal_stem 只返回最高分的前 6 个标签，所以“没出现”不是 0 分，
+ * 只代表它没进前几名；这里保留 null 区分“未出现”和“出现但低分”。
+ */
+export function readAstSingingEvidence(stemInstruments) {
+  const labels = Array.isArray(stemInstruments && stemInstruments.labels) ? stemInstruments.labels : [];
+  let male = null;
+  let female = null;
+  for (const item of labels) {
+    const name = item && item.name;
+    const score = Number(item && item.score);
+    if (!Number.isFinite(score)) continue;
+    if (name === AST_SINGING_GENDER_LABELS.male) male = male === null ? score : Math.max(male, score);
+    if (name === AST_SINGING_GENDER_LABELS.female) female = female === null ? score : Math.max(female, score);
+  }
+  return { male, female };
+}
+
+/**
+ * 声部判定的全部规则都在这里，方便单测：
+ *  - 音高 5% 分位 floorHz 给出“听起来偏男声 / 偏女声 / 中性/未定”；
+ *  - 置信度是音高证据强弱的启发式映射（边界 0.5，离边界一个八度 1.0），不是校准概率；
+ *  - AST 的 Male/Female singing 标签只做反证：与音高结论相反时降级为未定，不反向改判，
+ *    因为 AST 在唱歌/耳语/孩子/伪音/烟嗓/多人叠唱时同样可能翻车。
+ */
+export function classifyVocalGender({
+  floorHz,
+  spoken = false,
+  dualRegisterShare = 0,
+  stemInstruments = null,
+} = {}) {
+  const ast = readAstSingingEvidence(stemInstruments);
+  let side = null;
+  if (!spoken && Number.isFinite(floorHz)) {
+    if (floorHz < VOICE_PROFILE.maleFloorMaxHz) side = 'male';
+    else if (floorHz > VOICE_PROFILE.femaleFloorMinHz) side = 'female';
+  }
+  const pitchVerdict = side === 'male' ? '听起来偏男声' : side === 'female' ? '听起来偏女声' : '中性/未定';
+  let marginSemitones = null;
+  let pitchConfidence = null;
+  if (side) {
+    marginSemitones =
+      side === 'male'
+        ? 12 * Math.log2(VOICE_PROFILE.maleFloorMaxHz / floorHz)
+        : 12 * Math.log2(floorHz / VOICE_PROFILE.femaleFloorMinHz);
+    marginSemitones = Math.max(0, marginSemitones);
+    const span = VOICE_PROFILE.genderConfidenceSpanSemitones;
+    const base = VOICE_PROFILE.genderConfidenceMin;
+    pitchConfidence = round(
+      base + (1 - base) * Math.min(1, marginSemitones / span),
+      2,
+    );
+  }
+  // 对侧标签出现且比同侧得分高才算反证；同侧标签缺失按 0 参与比较
+  let astRelation = 'not-applicable';
+  if (side) {
+    const oppositeHigher =
+      side === 'male'
+        ? ast.female !== null && ast.female > (ast.male ?? 0)
+        : ast.male !== null && ast.male > (ast.female ?? 0);
+    if (oppositeHigher) astRelation = 'conflicts';
+    else if ((side === 'male' && ast.male !== null) || (side === 'female' && ast.female !== null)) {
+      astRelation = 'agrees';
+    } else if (ast.male !== null || ast.female !== null) {
+      astRelation = 'unlabeled';
+    }
+  }
+  const dualDowngrade = !spoken && dualRegisterShare >= VOICE_PROFILE.dualRegisterUndecidedShare;
+  const astConflict = astRelation === 'conflicts';
+  const undecided = !side || dualDowngrade || astConflict;
+  return {
+    gender: undecided ? '中性/未定' : pitchVerdict,
+    genderConfidence: undecided ? null : pitchConfidence,
+    pitchVerdict,
+    pitchConfidence,
+    marginSemitones: marginSemitones === null ? null : round(marginSemitones, 2),
+    ast,
+    astRelation,
+    astConflict,
+    dualDowngrade,
+  };
+}
+
 /**
  * 从人声轨的通用分析结果里提取演唱指标。
  */
@@ -700,14 +789,10 @@ function buildVocalProfile(analysis, stemInstruments = null) {
   };
 
   // 声部是整条轨的属性，只判一次：看音区下限落在哪个区。
-  // 阈值、分位点、重叠区全部来自 vocal-construct.mjs，重叠区一律未定，不硬判。
+  // 阈值、分位点、重叠区全部来自 vocal-construct.mjs，重叠区一律未定，不硬判；
+  // 命中说唱/念白或双音区交替过半时同样未定，AST 歌声性别标签只做反证。
   const floorMidi = midiValues[Math.floor(midiValues.length * VOICE_PROFILE.floorPercentile)];
   const floorHz = 440 * 2 ** ((floorMidi - 69) / 12);
-  let gender = '中性/未定';
-  if (spoken) {
-    gender = '中性/未定';
-  } else if (floorHz < VOICE_PROFILE.maleFloorMaxHz) gender = '男声';
-  else if (floorHz > VOICE_PROFILE.femaleFloorMinHz) gender = '女声';
   // 双音区交替覆盖过半窗口时，floor 只反映较低的那个声部，单一结论不成立
   const dualSeconds = (timeline || []).reduce(
     (sum, item) => (item.type === '双音区交替' ? sum + (item.end - item.start) : sum),
@@ -718,9 +803,13 @@ function buildVocalProfile(analysis, stemInstruments = null) {
     0,
   );
   const dualRegisterShare = voicedSeconds > 0 ? dualSeconds / voicedSeconds : 0;
-  if (gender !== '中性/未定' && dualRegisterShare >= VOICE_PROFILE.dualRegisterUndecidedShare) {
-    gender = '中性/未定';
-  }
+  const genderResult = classifyVocalGender({
+    floorHz,
+    spoken,
+    dualRegisterShare,
+    stemInstruments,
+  });
+  const gender = genderResult.gender;
   const genderEvidence = {
     floorHz: round(floorHz, 1),
     floorNote: noteFromMidi(floorMidi),
@@ -731,18 +820,27 @@ function buildVocalProfile(analysis, stemInstruments = null) {
       maleFloorMaxHz: VOICE_PROFILE.maleFloorMaxHz,
       femaleFloorMinHz: VOICE_PROFILE.femaleFloorMinHz,
     },
+    pitchVerdict: genderResult.pitchVerdict,
+    pitchConfidence: genderResult.pitchConfidence,
+    genderConfidence: genderResult.genderConfidence,
+    pitchMarginSemitones: genderResult.marginSemitones,
+    astSinging: genderResult.ast,
+    astRelation: genderResult.astRelation,
+    astConflict: genderResult.astConflict,
     dualRegisterShare: round(dualRegisterShare, 2),
     voicedShare: round(voicedShare, 2),
     stableShare: round(sustain.stableShare, 2),
     style: spoken ? 'rap/spoken' : 'sung',
     profileRev: VOICE_PROFILE_VER,
     verdict: gender,
+    note: '声部结论是“听起来偏男声/偏女声”的启发式印象与置信度，不是性别鉴定',
   };
 
   return {
     available: true,
     durationSec: round(analysis.duration, 1),
     gender,
+    genderConfidence: genderResult.genderConfidence,
     genderEvidence,
     style: spoken ? '说唱/念白' : '演唱',
     // 说唱/念白命中时，音区时间线与声部结论都不成立，直接说明原因
@@ -1725,9 +1823,12 @@ function buildText(result) {
       const floorText = v.genderEvidence
         ? ` · 音区下限 ${v.genderEvidence.floorNote}（${v.genderEvidence.floorHz} Hz）`
         : '';
+      const genderConfidenceText = Number.isFinite(v.genderConfidence)
+        ? `（置信度 ${Math.round(v.genderConfidence * 100)}%）`
+        : '';
       const styleText = v.style ? ` · ${v.style}` : '';
       lines.push(
-        `人声：${v.gender}${styleText}${floorText} · 平均 ${v.medianNote}（${v.medianHz} Hz）${range}${vibrato} · 气声${v.breathLabel}`,
+        `人声：${v.gender}${genderConfidenceText}${styleText}${floorText} · 平均 ${v.medianNote}（${v.medianHz} Hz）${range}${vibrato} · 气声${v.breathLabel}`,
       );
       if (v.reason) lines.push(`人声判据：${v.reason}`);
       if (Array.isArray(v.timeline)) {
@@ -2201,6 +2302,7 @@ export function buildMinimalSummary(analysis, alignment, filename = 'audio', asr
     vocal: vocal
       ? {
           gender: vocal.gender,
+          genderConfidence: vocal.genderConfidence ?? null,
           medianNote: vocal.medianNote,
           medianHz: vocal.medianHz,
           pitchRange: vocal.pitchRange,
@@ -2254,7 +2356,12 @@ export function buildMinimalSummary(analysis, alignment, filename = 'audio', asr
   }
   if (soundEventNames.length) parts.push(`声音事件 ${soundEventNames.join('/')}`);
   if (analysis.instrumentTimelineSource === 'ast-whole') parts.push('整曲分类：分轨不可用');
-  if (vocal) parts.push(`人声 ${vocal.gender} · ${vocal.medianNote}`);
+  if (vocal) {
+    const genderConfidence = Number.isFinite(vocal.genderConfidence)
+      ? `（置信度 ${Math.round(vocal.genderConfidence * 100)}%）`
+      : '';
+    parts.push(`人声 ${vocal.gender}${genderConfidence} · ${vocal.medianNote}`);
+  }
   const emotionLabel =
     emotion.ambiguous && emotion.runnerUp ? `${emotion.primary} / ${emotion.runnerUp.name}` : emotion.primary;
   parts.push(

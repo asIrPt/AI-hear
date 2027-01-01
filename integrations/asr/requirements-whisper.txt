@@ -1,7 +1,8 @@
 numpy>=1.24
 faster-whisper>=1.2.0
 demucs>=4.1.0
-transformers>=4.40
+# Fun-ASR-Nano（ASR_BACKEND=funasr）需要 transformers 5.17+ 的原生实现
+transformers>=5.17.0
 librosa>=0.10
 soundfile>=0.12
 # 声纹（音色记忆）用 ECAPA；speechbrain 依赖 torch / torchaudio

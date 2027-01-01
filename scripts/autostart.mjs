@@ -124,22 +124,34 @@ function startAnalysis() {
 
 /** 把 setup.mjs 启动时用的那套环境变量原样带上，否则会退回 Vosk 或 CPU */
 function asrEnv() {
-  const backend = String(process.env.ASR_BACKEND || (args.vosk ? 'vosk' : 'whisper')).toLowerCase();
+  const backend = String(process.env.ASR_BACKEND || (args.vosk ? 'vosk' : 'auto')).toLowerCase();
   const whisper = backend === 'whisper' || backend === 'faster-whisper';
-  const modelName = process.env.WHISPER_MODEL || 'large-v3-turbo';
+  const funasr =
+    backend === 'funasr' || backend === 'fun-asr' || backend === 'fun_asr' || backend === 'fun-asr-nano';
+  const auto = backend === 'auto' || backend === 'hybrid';
+  const modelName = process.env.WHISPER_MODEL || 'large-v3';
   const looksLikePath = path.isAbsolute(modelName) || /[\\/]/.test(modelName);
   const modelDir = looksLikePath
     ? modelName
     : path.join(MODEL_ROOT, `faster-whisper-${modelName.replace(/[^\w.-]/g, '_')}`);
+  const funasrModelDir =
+    process.env.FUNASR_MODEL_PATH || path.join(MODEL_ROOT, 'fun-asr-nano-2512');
   return {
     ...process.env,
     ASR_HOST: '127.0.0.1',
     ASR_PORT: String(ASR_PORT),
-    ASR_BACKEND: whisper ? 'whisper' : 'vosk',
+    ASR_BACKEND: whisper ? 'whisper' : funasr ? 'funasr' : auto ? 'auto' : 'vosk',
     VOSK_MODEL_PATH: path.join(MODEL_ROOT, 'vosk-model-small-cn-0.22'),
     WHISPER_MODEL: fs.existsSync(path.join(modelDir, 'model.bin')) ? modelDir : modelName,
     WHISPER_LANGUAGE: process.env.WHISPER_LANGUAGE || 'auto',
     WHISPER_DEVICE: process.env.WHISPER_DEVICE || 'auto',
+    FUNASR_MODEL: process.env.FUNASR_MODEL || 'FunAudioLLM/Fun-ASR-Nano-2512-hf',
+    FUNASR_MODEL_PATH: funasrModelDir,
+    FUNASR_DEVICE: process.env.FUNASR_DEVICE || process.env.WHISPER_DEVICE || 'auto',
+    ASR_LANGID_MODEL: process.env.ASR_LANGID_MODEL || 'tiny',
+    ASR_LANGID_MODEL_PATH:
+      process.env.ASR_LANGID_MODEL_PATH ||
+      path.join(MODEL_ROOT, `faster-whisper-${process.env.ASR_LANGID_MODEL || 'tiny'}`),
     DEMUCS: process.env.DEMUCS || '1',
     DEMUCS_MODEL: process.env.DEMUCS_MODEL || 'htdemucs',
     HF_ENDPOINT: process.env.HF_ENDPOINT || 'https://hf-mirror.com',
