@@ -26,7 +26,7 @@ const IMAGE_LABELS = {
   pianoRoll: '钢琴卷帘',
 };
 
-const VERSION = '0.11.3';
+const VERSION = '0.12.0';
 const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
 const EMBED_TIMEOUT_MS = Number(process.env.AUDIO_EMBED_TIMEOUT_MS) || 360000;
 const EMBED_NOTE =

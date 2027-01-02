@@ -4,7 +4,7 @@
  */
 import { analyzeMusic, analyzeProsody, healthInfo, embedAudio, compareAudioSimilarity } from './analyzer.mjs';
 
-const VERSION = '0.11.3';
+const VERSION = '0.12.0';
 
 const TOOLS = [
   {

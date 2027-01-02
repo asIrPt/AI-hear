@@ -183,6 +183,14 @@ async function main() {
       HERE,
       { HF_ENDPOINT: process.env.HF_ENDPOINT || 'https://hf-mirror.com', HF_HUB_DISABLE_XET: '1' },
     );
+    if (funasrBackend || autoBackend) {
+      run(
+        PYTHON,
+        ['-m', 'pip', 'install', '-q', '-r', path.join(HERE, 'requirements-funasr.txt')],
+        HERE,
+        { HF_ENDPOINT: process.env.HF_ENDPOINT || 'https://hf-mirror.com', HF_HUB_DISABLE_XET: '1' },
+      );
+    }
     if ((funasrBackend || autoBackend) && !args['skip-model'] && !fs.existsSync(path.join(funasrModelDir, 'model.safetensors'))) {
       fs.mkdirSync(MODEL_ROOT, { recursive: true });
       const allowPatterns = [

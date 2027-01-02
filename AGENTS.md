@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.11.3**
+当前版本：**0.12.0**
 
 ## 0. 先决条件
 
@@ -59,7 +59,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 
 `POST /vocal` 用 Demucs 分离人声轨并返回 16k 单声道 WAV 的 Base64；分析服务在 `vocal: true` 时调用它，输出声部印象（`听起来偏男声` / `听起来偏女声` + `genderConfidence`，不是性别鉴定）、音域、平均音高、颤音、气声与演唱情感，并按 10 秒窗口给出音区时间线（低音区 / 中音区 / 高音区 / 双音区交替），`VOCAL_WINDOW_SEC` 可调窗口。**声部是整条轨的属性，只判一次**：看音区 5% 分位（稳定唱到的最低音）——< 150 Hz 给“听起来偏男声”、> 195 Hz 给“听起来偏女声”、150–195 Hz 为两性重叠区一律输出“中性/未定”；再用 `/vocal` 返回的人声轨 AST 标签 `Male singing` / `Female singing` 做反证，指向相反时降级为“中性/未定”（只否决不反向改判）；双音区交替覆盖过半窗口、或说唱/念白时也判未定。置信度 `genderConfidence = 0.5 + 0.5 × min(1, 距判定边界的半音数 / 12)`（未定为 `null`）只是音高证据强弱的启发式映射，不是校准概率；唱歌、耳语、孩子、伪音、烟嗓或多人叠唱时音高与 AST 音色标签都可能翻车，结果只作“听起来偏……”的参考。音区边界用音名锚点 A3 = 220 Hz、A4 = 440 Hz，不随曲目移动。“双音区交替”只描述有两个高度在来回切换，不声称两个人——基频分不出对唱与旋律往返。分位点、阈值、边界登记在 `integrations/server/vocal-construct.mjs` 的构念表里，`rev` 随结果输出（`genderEvidence.profileRev`），改数字必须升 rev。音高稳定段（±50 音分内保持 ≥0.3 秒）占比不到一半时判为**说唱/念白**：音区时间线与声部结论都不输出，只给 `style: "说唱/念白"` 与原因——说唱没有持续音，音高轨迹由辅音和鼓点串音主导，按音区判性别必然错。结论带 `genderEvidence`（音高结论 `pitchVerdict` / `pitchConfidence`、AST 标签 `astSinging` / `astRelation` 等）便于核对。判断“这条轨有没有人声”用 `voicedShare`（`genderEvidence.voicedShare`）：**分母只数发声帧**，静音帧不参与音高检测也不进分母——用全曲帧数当分母等于拿“素材里有多少停顿”否证人声，3 秒语音和前奏很长的歌都会被误判成没有人声（`rev2` 修的就是这个）。纯音乐会被判定为“未检测到明显人声”。分离出的人声轨还会按 10 秒窗自己做一次乐器分类（`stemInstruments`）：若至少一半窗口被判成弦乐/管乐/钢琴等持续音乐器、且没有歌声类标签，则输出 `未检测到明显人声（人声轨更像弦乐）` 并附 `likelyInstrument`——独奏弦乐会被 Demucs 收进 vocals，只按音高会被读成女声。乐器识别不再按分轨能量占比改判清唱，分类器给出的主类、候选、置信度与低置信标记原样保留；人声分析只有 `vocal_source=original` 才直接用原音频，其余（auto / mix）走 Demucs 分离。`VOCAL_URL` 可改地址，`DEMUCS=0` 会关闭。
 
-ASR 后端（`ASR_BACKEND`）可选 `vosk` / `auto` / `funasr` / `whisper`。**`auto`（推荐，按语种路由）**：先用 `faster-whisper-tiny`（CPU int8，约 75MB，`ASR_LANGID_MODEL` / `ASR_LANGID_MODEL_PATH` / `ASR_LANGID_MIN_PROBABILITY`）判整首语种（原混音前 30 秒即判，0.5–0.7 秒），中文/粤语等 `zh*` 与 `ja*` 走 Fun-ASR-Nano，英文及其他语言走 Whisper large-v3；语种置信度低于阈值（默认 0.5）或检测失败时回退 Whisper；语音输入（`speech: true`）固定走 Whisper。GPU 只常驻当前引擎，切换前会卸载另一个模型（首次加载约几秒），`/health` 的 `backend` 为 `auto`、`activeEngine` 显示当前引擎。**`funasr`（只装 Fun-ASR-Nano）**：通义 FunAudioLLM 的 800M 中/英/日歌声与说唱模型，用 `transformers>=5.17` 原生实现（`Fun-ASR-Nano-2512-hf`，约 1.6GB 下载，首次安装 PyTorch + Demucs 同 Whisper 后端）；长音频按静音点切 ≤25 秒块并裁掉首尾静音（`FUNASR_CHUNK_SEC` 可调），完事再用模型输出的 token 概率聚成句置信度、按块内字符比例估算词时间戳（非逐字强制对齐）；`FUNASR_MODEL` / `FUNASR_MODEL_PATH` / `FUNASR_DEVICE` / `FUNASR_MAX_NEW_TOKENS` 可调，`/health` 的 `backend` 为 `funasr`。实测中文歌比 Whisper large-v3 明显更准（《5:20AM》粗 CER 0.52→0.40、疑似句 50%→27%；《明天，你好》低置信 5/59→1/52），英文歌不如 Whisper large-v3 稳，英文素材建议切回 `ASR_BACKEND=whisper`。**`whisper` 后端**：首次安装 PyTorch（约 2.7GB）并下载 `large-v3`（约 3.1GB；设 `WHISPER_MODEL=large-v3-turbo` 可换约 1.6GB 的轻量模型，速度更快但中文歌声效果略差），同时预下载 Demucs 权重（`htdemucs` 约 80MB、`htdemucs_6s` 约 52MB，缓存在 `~/.cache/torch/hub/checkpoints`）；CUDA 不可用时自动回退 CPU。默认自动检测语言（`WHISPER_LANGUAGE=auto`），也可指定 `zh` / `en` / `ja` 等；自动检测到中文时用中文歌词提示词 `WHISPER_PROMPT_ZH`（默认「请用简体中文转写这首歌的歌词。」），其他语言用 `WHISPER_PROMPT`（默认英文歌词提示，显式设置后所有语言都用它）；`condition_on_previous_text` 默认关闭（`WHISPER_CONDITION=1` 可开启），避免一次字幕套话/幻觉被上下文带到整首，歌词转写还会丢弃常见的字幕署名套话（Transcription by / 中文字幕志愿者 等）。另有 `ASR_BACKEND`、`WHISPER_MODEL`、`WHISPER_DEVICE`、`DEMUCS=0`、`ASR_LOW_CONFIDENCE`。没有 LRC 时会先按文件名（歌手 - 歌名）查在线歌词库（LRCLIB，中文曲再查网易云、QQ 音乐），命中就用准确歌词，找不到再走 ASR；可用 `LYRICS_LOOKUP=0` 关闭，只发送歌名/歌手，不上传音频。ASR 结果低于阈值的句子末尾会标 `（?）`，摘要里显示“疑似听错”。唱歌识别仍建议人工校对；已有 LRC 时直接传 LRC 更准。
+ASR 后端（`ASR_BACKEND`）可选 `vosk` / `auto` / `funasr` / `whisper`。**`auto`（推荐，按语种路由）**：先用 `faster-whisper-tiny`（CPU int8，约 75MB，`ASR_LANGID_MODEL` / `ASR_LANGID_MODEL_PATH` / `ASR_LANGID_MIN_PROBABILITY`）判整首语种（原混音前 30 秒即判，0.5–0.7 秒），中文/粤语等 `zh*` 与 `ja*` 走 Fun-ASR-Nano，英文及其他语言走 Whisper large-v3；语种置信度低于阈值（默认 0.5）或检测失败时回退 Whisper；语音输入（`speech: true`）固定走 Whisper。GPU 只常驻当前引擎，切换前会卸载另一个模型（首次加载约几秒），`/health` 的 `backend` 为 `auto`、`activeEngine` 显示当前引擎。**`funasr`（只装 Fun-ASR-Nano）**：通义 FunAudioLLM 的 800M 中/英/日歌声与说唱模型，用 `transformers>=5.17` 原生实现（`Fun-ASR-Nano-2512-hf`，约 1.6GB 下载，首次安装 PyTorch + Demucs 同 Whisper 后端；5.17+ 升级放在 `requirements-funasr.txt`，由 `setup.mjs --backend funasr/auto` 额外安装，`requirements-whisper.txt` 保持 `transformers>=4.40`，不强制抬升纯 Whisper 链路）；长音频按静音点切 ≤25 秒块并裁掉首尾静音（`FUNASR_CHUNK_SEC` 可调），完事再用模型输出的 token 概率聚成句置信度、按块内字符比例估算词时间戳（非逐字强制对齐）；`FUNASR_MODEL` / `FUNASR_MODEL_PATH` / `FUNASR_DEVICE` / `FUNASR_MAX_NEW_TOKENS` 可调，`/health` 的 `backend` 为 `funasr`。实测中文歌比 Whisper large-v3 明显更准（《5:20AM》粗 CER 0.52→0.40、疑似句 50%→27%；《明天，你好》低置信 5/59→1/52），英文歌不如 Whisper large-v3 稳，英文素材建议切回 `ASR_BACKEND=whisper`。**`whisper` 后端**：首次安装 PyTorch（约 2.7GB）并下载 `large-v3`（约 3.1GB；设 `WHISPER_MODEL=large-v3-turbo` 可换约 1.6GB 的轻量模型，速度更快但中文歌声效果略差），同时预下载 Demucs 权重（`htdemucs` 约 80MB、`htdemucs_6s` 约 52MB，缓存在 `~/.cache/torch/hub/checkpoints`）；CUDA 不可用时自动回退 CPU。默认自动检测语言（`WHISPER_LANGUAGE=auto`），也可指定 `zh` / `en` / `ja` 等；自动检测到中文时用中文歌词提示词 `WHISPER_PROMPT_ZH`（默认「请用简体中文转写这首歌的歌词。」），其他语言用 `WHISPER_PROMPT`（默认英文歌词提示，显式设置后所有语言都用它）；`condition_on_previous_text` 默认关闭（`WHISPER_CONDITION=1` 可开启），避免一次字幕套话/幻觉被上下文带到整首，歌词转写还会丢弃常见的字幕署名套话（Transcription by / 中文字幕志愿者 等）。另有 `ASR_BACKEND`、`WHISPER_MODEL`、`WHISPER_DEVICE`、`DEMUCS=0`、`ASR_LOW_CONFIDENCE`。没有 LRC 时会先按文件名（歌手 - 歌名）查在线歌词库（LRCLIB，中文曲再查网易云、QQ 音乐），命中就用准确歌词，找不到再走 ASR；可用 `LYRICS_LOOKUP=0` 关闭，只发送歌名/歌手，不上传音频。ASR 结果低于阈值的句子末尾会标 `（?）`，摘要里显示“疑似听错”。唱歌识别仍建议人工校对；已有 LRC 时直接传 LRC 更准。
 
 ### DeepSeek Harness（dsh）
 
@@ -226,7 +226,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.11.3","ffmpeg":true}
+{"ok":true,"version":"0.12.0","ffmpeg":true}
 ```
 
 ### HTTP 接口（不走 MCP 时）
@@ -242,7 +242,7 @@ node server.mjs
 {"a":{"audioBase64":"...","filename":"a.mp3"},"b":{"audioBase64":"...","filename":"b.mp3"}}
 ```
 
-返回 `{ "ok": true, "version": "0.11.3", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
+返回 `{ "ok": true, "version": "0.12.0", "result": { ... } }`，`result` 里有构念、两条表示、状态、段、交接、分歧与版本三轴。`compare_tracks` 这个 MCP 工具就是转发到同一个端点，所以非 MCP 的 bot 适配器直接调 HTTP 即可，行为一致。
 
 - **音色记忆（声纹比对）**：`GET /voice-memory` 列出记忆；`POST /voice-memory/remember`（`name`、`note?`、`audioBase64|url`、`filename?`、`source?`）记住一个人的音色；`POST /voice-memory/compare`（`audioBase64|url`、`name?`、`threshold?`）与记忆比对；`POST /voice-memory/compare-pair`（`a`、`b`）直接比两段；`POST /voice-memory/forget`（`name`）删除。声纹由 ASR 服务 `POST /speaker/embedding` 用 ECAPA（默认 `speechbrain/spkrec-ecapa-voxceleb`，`SPEAKER=0` 关闭；`requirements-whisper.txt` 已包含 `speechbrain` 与 `torchaudio`；Vosk 轻量安装 `requirements.txt` 仍只有 vosk，声纹默认关闭、接口返回 503 和安装提示，除非 venv 已装 speechbrain 或显式 `SPEAKER=1`；`HF_ENDPOINT` 在 `asr_server.py` 顶部、任何 `huggingface_hub` 导入前默认设为 `https://hf-mirror.com`，显式配置优先）提取，看的是说话人音色而不是音高；有伴奏时 `source: "auto"`（默认）先 Demucs 分离人声，人声轨能量占比 <1% 直接报未检测到明显人声，清唱/干声可用 `source: "original"`；`DEMUCS=0` 时 `source:"vocals"` 直接报错，`auto` 退回原音频并在 `query.warning` 里提示。按帧 RMS 去首尾静音，有效人声不足 1 秒（`SPEAKER_MIN_ACTIVE_SEC`）拒绝。主服务算余弦相似度，默认阈值 `SPEAKER_MATCH_THRESHOLD=0.50`（自标样本：同人长片段 0.62–0.91，异人 0.06–0.34；3–8 秒短语音同人只有 0.15–0.42，会偏低）；≥ 阈值输出「像同一个人」，低于阈值但任一方有效人声不足 10 秒（`SPEAKER_RELIABLE_SEC`）或分数在阈值下方 0.1 内（`SPEAKER_UNCERTAIN_MARGIN`）输出「拿不准」（`uncertain:true`），其余才「不太像同一个人」，不确认身份；比较前校验声纹模型名，不一致的旧档案跳过并在 `skippedProfiles` 列出，全部不一致或 `compare-pair` 两段模型不一致直接报错。记忆文件在 `.ai-hear/voice-memory.json`（`VOICE_MEMORY_FILE` 可改），`SPEAKER_URL`（默认 `http://127.0.0.1:8790/speaker/embedding`）、`SPEAKER_TIMEOUT_MS`、`SPEAKER_MAX_SEC` 可调。
 
@@ -344,7 +344,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.11.3",
+  "version": "0.12.0",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -371,8 +371,8 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.11.3`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.12.0`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
 
 推进规则：新增构念 / 新层走 minor，修 bug 与补端点走 patch；**发布前不允许留已知降级构念**（某条构念在真实入口上永远不可比，等同没实现）。服务重启后 `/health` 的版本要与记录里的 `analyzedBy` 一致；`impl` 只代表关系层，不代表测量侧。
 
-自检：根目录 `npm test` 会启动 Trae 与 DeepSeek Harness 两个 stdio MCP server 校验工具的 `title`/`annotations`，并跑噪声门控、音高轮廓、声音事件、可视化、流式分析与评测指标测试。评测集：`npm run eval` 跑内置合成基准并与基线对比，任何关键指标退步会退出码 1（确认改动合理后用 `npm run eval:update` 更新基线）；`node eval/run.mjs --manifest <json>` 接入外部真实标注数据（key/tempo/noise/polyphony/pitch/lyrics；`instrument` 必须走生产 AST/Demucs 路径，启发式回退会被跳过而不是计入精度；`lyrics` 中文主指标为 CER，WER 仅对空格分词语言计算，需要 ASR 服务）。合成基线只作回归自测，不能当公开真实录音准确率。
+自检：根目录 `npm test` 会启动 Trae 与 DeepSeek Harness 两个 stdio MCP server 校验工具的 `title`/`annotations`，并跑噪声门控、音高轮廓、声音事件、可视化、流式分析与评测指标测试；随后运行 `integrations/asr/test_asr_server.py` 的 Python ASR 单元测试（语种路由、英文拼接、Fun-ASR 聚句与置信度、乐器映射与分轨判定，只依赖 Python3 + numpy，不加载模型）。评测集：`npm run eval` 跑内置合成基准并与基线对比，任何关键指标退步会退出码 1（确认改动合理后用 `npm run eval:update` 更新基线）；`node eval/run.mjs --manifest <json>` 接入外部真实标注数据（key/tempo/noise/polyphony/pitch/lyrics；`instrument` 必须走生产 AST/Demucs 路径，启发式回退会被跳过而不是计入精度；`lyrics` 中文主指标为 CER，WER 仅对空格分词语言计算，需要 ASR 服务）。合成基线只作回归自测，不能当公开真实录音准确率。

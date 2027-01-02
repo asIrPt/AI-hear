@@ -1,0 +1,4 @@
+# Fun-ASR-Nano（ASR_BACKEND=funasr）与 auto 语种路由的中/日文分支需要
+# transformers 5.17+ 的原生实现；setup.mjs --backend funasr/auto 会在
+# requirements-whisper.txt 之后额外安装本文件，不抬高纯 Whisper 链路的下限
+transformers>=5.17.0

@@ -804,12 +804,14 @@ def transcribe_whisper_file(path, work_dir, language=None, skip_demucs=False):
         if effective_language is None:
             try:
                 from faster_whisper.audio import decode_audio
+                from faster_whisper.vad import VadOptions
 
                 detect_audio = decode_audio(audio_path, sampling_rate=16000)
                 detected_lang, detected_prob, _all_probs = model.detect_language(
                     audio=detect_audio,
                     vad_filter=bool(vocal_path),
-                    vad_parameters=vad_options,
+                    # detect_language 只接受 VadOptions 对象（不给 dict，否则 .threshold 报错）
+                    vad_parameters=VadOptions(**vad_options),
                 )
                 if detected_lang:
                     effective_language = detected_lang
