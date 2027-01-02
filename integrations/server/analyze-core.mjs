@@ -626,8 +626,9 @@ function stemInstrumentVerdict(stemInstruments) {
   const hasVocalLabel = labels.some((label) => VOCAL_STEM_LABELS.has(label.name) && Number(label.score) >= 0.05);
   if (hasVocalLabel) return null;
   if (!MELODIC_INSTRUMENT_GROUPS.has(stemInstruments.primary)) return null;
-  // 主类要占到多数窗口才作为反证，单个 10 秒窗的误判不足以推翻人声
-  if (!(Number(stemInstruments.confidence) > 0.5)) return null;
+  // 主类要占到至少一半窗口才作为反证：纯器乐/电子合成器被 Demucs 塞进 vocals 时，
+  // 人声轨 AST 常只有一半窗口识出管乐/合成器（confidence=0.5）且没有任何歌声标签
+  if (!(Number(stemInstruments.confidence) >= 0.5)) return null;
   return { name: stemInstruments.primary, confidence: round(stemInstruments.confidence, 3) };
 }
 

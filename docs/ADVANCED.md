@@ -169,7 +169,8 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 | `INSTRUMENTS` | `0` 关闭乐器时间线，默认开启 |
 | `INSTRUMENT_STEMS` | `0` 关闭分轨，退回整曲分类；默认开启（先 Demucs 分轨再逐轨分类） |
 | `INSTRUMENT_STEM_MODEL` | 乐器分轨模型，默认 `htdemucs_6s`（额外拆吉他/钢琴）；可改 `htdemucs` |
-| `INSTRUMENT_MODEL` | 默认 `MIT/ast-finetuned-audioset-10-10-0.4593` |
+| `INSTRUMENT_STEM_MIN_SHARE` | guitar/piano 专用轨采信门槛（占全部轨 RMS 比例，默认 `0.2`）；低于门槛视为分轨泄漏，回退原混音 AST（鼓轨占比 ≥0.3 且不低于 other 时以鼓兜底） |
+| `INSTRUMENT_MODEL` | 默认 `MIT/ast-finetuned-audioset-10-10-0.4593`；`Keyboard (musical)` 归合成器、`Wind instrument, woodwind instrument` 归管乐 |
 | `INSTRUMENT_WINDOW_SEC` | 乐器分段时长，默认 `10` 秒 |
 | `INSTRUMENT_MIN_STRENGTH` | 低于该乐器概率强度的段标为“不确定”，默认 `0.03` |
 | `INSTRUMENT_BASS_MIN_CONFIDENCE` | 贝斯兜底要求 bass 轨 AST 判成贝斯的最低置信度，默认 `0.5` |

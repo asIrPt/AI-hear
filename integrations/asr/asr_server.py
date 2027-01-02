@@ -161,6 +161,8 @@ INSTRUMENT_STEMS_ENABLED = os.environ.get("INSTRUMENT_STEMS", "1").strip().lower
 )
 # 乐器分轨默认用 6 轨模型，额外拆出 guitar / piano，减少吉他误判成钢琴
 INSTRUMENT_STEM_MODEL = os.environ.get("INSTRUMENT_STEM_MODEL") or "htdemucs_6s"
+# guitar/piano 专用轨至少占全部轨 RMS 的 20% 才采信，过低视为 Demucs 把别的乐器塞进来的泄漏
+INSTRUMENT_STEM_MIN_SHARE = float(os.environ.get("INSTRUMENT_STEM_MIN_SHARE") or 0.2)
 # 通用音频嵌入（「耳朵」）：复用 AST 模型隐状态均值池化，不需要额外下载模型；
 # 长音频按窗口分段求向量再平均，超过窗口上限时均匀采样覆盖整首。
 AUDIO_EMBEDDING_ENABLED = os.environ.get("AUDIO_EMBEDDING", "1").strip().lower() not in (
@@ -255,6 +257,22 @@ def join_words(words):
             text += " "
         text += word
     return text.strip()
+
+
+def join_segments_text(segments):
+    """拼接段文本：中文直接连；英文在词/句边界补空格，避免 heartYou're 这种粘连。"""
+    out = ""
+    for segment in segments:
+        text = (segment.get("text") or "").strip()
+        if not text:
+            continue
+        if out:
+            prev = out[-1]
+            nxt = text[0]
+            if prev.isascii() and nxt.isascii() and (prev.isalnum() or prev in ".!?,;:") and nxt.isalnum():
+                out += " "
+        out += text
+    return out
 
 
 def split_words(words, max_gap=0.7, max_words=14):
@@ -805,13 +823,13 @@ def transcribe_whisper_file(path, work_dir, language=None, skip_demucs=False):
         else:
             initial_prompt = WHISPER_PROMPT or None
 
-    def run_pass(prompt):
+    def run_pass(prompt, use_vad=None):
         segments_iter, pass_info = model.transcribe(
             audio_path,
             language=effective_language,
             word_timestamps=True,
             # 有干净人声时才用 VAD；没有分离成功时，VAD 容易把歌声当噪声整段丢掉
-            vad_filter=bool(vocal_path),
+            vad_filter=bool(vocal_path) if use_vad is None else bool(use_vad),
             # 唱歌有长音和弱起，放宽阈值并缩短静音判断，避免整句被跳过
             vad_parameters=vad_options,
             beam_size=5,
@@ -851,6 +869,10 @@ def transcribe_whisper_file(path, work_dir, language=None, skip_demucs=False):
         return collected, pass_info
 
     segments, info = run_pass(initial_prompt)
+    if bool(vocal_path) and not segments:
+        # Silero VAD 偶尔把整段强处理人声/电子伴奏下的人声判成非语音，空结果时关掉 VAD 重试
+        print("[asr] VAD 未切出语音，关闭 VAD 重试", file=sys.stderr)
+        segments, info = run_pass(initial_prompt, use_vad=False)
     if skip_demucs:
         def has_hallucination(items):
             joined = "".join(item["text"] for item in items).lower()
@@ -867,7 +889,7 @@ def transcribe_whisper_file(path, work_dir, language=None, skip_demucs=False):
             # 置信度极低多半是噪声上硬猜出来的；宁可返回空文本也不插入乱码
             if average_confidence < 0.30:
                 segments = []
-    text = "".join(segment["text"] for segment in segments)
+    text = join_segments_text(segments)
     duration = segments[-1]["end"] if segments else 0
     detected_language = getattr(info, "language", None)
     return {
@@ -1314,7 +1336,7 @@ def transcribe_funasr_file(path, work_dir, language=None, skip_demucs=False):
             filtered.append(seg)
         segments = filtered
     segments.sort(key=lambda item: item["start"])
-    text = "".join(segment["text"] for segment in segments)
+    text = join_segments_text(segments)
     duration = segments[-1]["end"] if segments else 0
     return {
         "backend": "funasr",
@@ -1454,7 +1476,7 @@ def transcribe_auto_file(path, work_dir, language=None, skip_demucs=False):
 # ---------------------------------------------------------------------------
 
 INSTRUMENT_GROUPS = {
-    "钢琴": ["Piano", "Electric piano", "Keyboard (musical)", "Organ", "Harpsichord"],
+    "钢琴": ["Piano", "Electric piano", "Organ", "Harpsichord"],
     "弹拨乐": [
         "Guitar",
         "Electric guitar",
@@ -1486,11 +1508,14 @@ INSTRUMENT_GROUPS = {
         "Trombone",
         "French horn",
         "Brass instrument",
+        "Wind instrument, woodwind instrument",
         "Harmonica",
     ],
     "笛子/长笛": ["Flute"],
-    # 只保留乐器类标签；Electronic music / Techno 等是曲风，会把整段误判成合成器
-    "合成器": ["Synthesizer", "Sampler", "Drum machine"],
+    # 只保留乐器类标签；Electronic music / Techno 等是曲风，会把整段误判成合成器。
+    # Keyboard (musical) 归到合成器/键盘而不是钢琴：AudioSet 里钢琴另有 Piano / Electric piano，
+    # 电子/合成器曲目常只吐出 Keyboard (musical) 高分，归钢琴会把电声伴奏误判成原声钢琴
+    "合成器": ["Synthesizer", "Sampler", "Drum machine", "Keyboard (musical)"],
     "鼓/打击乐": [
         "Drum kit",
         "Drum",
@@ -1909,15 +1934,18 @@ def classify_stems_window(stems, sample_rate, start, end, mix_part=None):
     shares = {name: value / total_energy for name, value in energies.items()}
 
     other_result = classify_instrument_chunk(parts["other"]) if "other" in parts else None
+    mix_result = classify_instrument_chunk(mix_part) if mix_part is not None else None
     drums_share = shares.get("drums", 0.0)
     bass_share = shares.get("bass", 0.0)
 
-    # 6 轨模型会单独拆出 guitar / piano：用分轨结果纠正“吉他听成钢琴”
+    # 6 轨模型会单独拆出 guitar / piano：用分轨结果纠正“吉他听成钢琴”。
+    # 只有该轨在整段里占到足够能量才采信：电子/合成器曲目里 htdemucs_6s 会把合成器/笛子等
+    # 硬塞进很轻的 guitar/piano 轨，低占比时改回原混音判断更稳
     guitar_result = None
     piano_result = None
-    if "guitar" in parts and shares.get("guitar", 0.0) >= 0.03:
+    if "guitar" in parts and shares.get("guitar", 0.0) >= INSTRUMENT_STEM_MIN_SHARE:
         guitar_result = classify_instrument_chunk(parts["guitar"])
-    if "piano" in parts and shares.get("piano", 0.0) >= 0.03:
+    if "piano" in parts and shares.get("piano", 0.0) >= INSTRUMENT_STEM_MIN_SHARE:
         piano_result = classify_instrument_chunk(parts["piano"])
     guitar_ok = bool(
         guitar_result
@@ -1935,9 +1963,11 @@ def classify_stems_window(stems, sample_rate, start, end, mix_part=None):
         result = guitar_result
     elif piano_ok:
         result = piano_result
-    elif other_result and other_result["primary"] != "不确定":
-        result = other_result
-    elif drums_share >= 0.3 and "drums" in parts:
+    elif mix_result and mix_result["primary"] != "不确定":
+        # 原混音 AST 保留了被分轨拆散的合成器/笛子/打击乐信息；
+        # 专用轨份额不够或没给出主类时，优先用原混音结果，而不是只看很轻的 other 轨
+        result = mix_result
+    elif drums_share >= 0.3 and drums_share >= shares.get("other", 0.0) and "drums" in parts:
         drums_result = classify_instrument_chunk(parts["drums"])
         result = {
             "primary": "鼓/打击乐",
@@ -1947,6 +1977,8 @@ def classify_stems_window(stems, sample_rate, start, end, mix_part=None):
             "labels": drums_result["labels"],
             "events": drums_result.get("events", []),
         }
+    elif other_result and other_result["primary"] != "不确定":
+        result = other_result
     elif bass_share >= 0.25 and "bass" in parts:
         bass_result = classify_instrument_chunk(parts["bass"])
         if (
