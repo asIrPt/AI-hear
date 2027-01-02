@@ -1,4 +1,5 @@
-"""本地 ASR 服务：Vosk 轻量后端 + faster-whisper（可选 Demucs 人声分离）后端。
+"""本地 ASR 服务：Vosk 轻量后端、faster-whisper 与 Fun-ASR-Nano 后端（可选 Demucs 人声分离），
+以及按语种路由的 auto 后端。
 
 HTTP 接口保持稳定：
   GET  /health
@@ -14,6 +15,9 @@ HTTP 接口保持稳定：
 后端通过环境变量 ASR_BACKEND 选择：
   vosk     默认，轻量离线
   whisper  faster-whisper，可用 Demucs 先分离人声
+  funasr   Fun-ASR-Nano（中/英/日歌声与说唱，需 transformers>=5.17）
+  auto     先用 faster-whisper-tiny 判语种：zh*/ja* → Fun-ASR-Nano，其余 → Whisper large-v3；
+           低置信/检测失败回退 Whisper，语音输入（speech: true）固定 Whisper
 乐器识别默认启用，可用 INSTRUMENTS=0 关闭。
 """
 import base64
